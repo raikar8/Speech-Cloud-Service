@@ -65,6 +65,9 @@ def main() -> None:
             w.setframerate(sr)
             w.writeframes(pcm.tobytes())
         print(f"{path}  {len(pcm) / sr:.2f}s  '{text}'")
+    import json
+    with open(os.path.join(OUT, "transcripts.json"), "w") as f:
+        json.dump(COMMANDS, f, indent=2)  # references for tools/asr_eval.py
 
 
 if __name__ == "__main__":

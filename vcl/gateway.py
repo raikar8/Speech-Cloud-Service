@@ -86,6 +86,9 @@ S = State()
 def _channel(target: str) -> grpc.aio.Channel:
     return grpc.aio.insecure_channel(target, options=[
         ("grpc.lb_policy_name", GRPC_LB_POLICY),
+        # gRPC honours http_proxy/https_proxy env vars; internal service-to-service
+        # traffic must never be routed through a corporate/egress proxy.
+        ("grpc.enable_http_proxy", 0),
         ("grpc.keepalive_time_ms", 20000),
         ("grpc.keepalive_permit_without_calls", 1),
     ])

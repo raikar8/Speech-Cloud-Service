@@ -48,6 +48,7 @@ class Stats:
         self.lat: list[float] = []
         self.action: list[float] = []
         self.status: dict[str, int] = {}
+        self.reconnects = 0
 
     def add(self, r: dict) -> None:
         self.status[r["status"]] = self.status.get(r["status"], 0) + 1
@@ -73,11 +74,27 @@ async def car(car_id: int, url: str, wavs: list[str], stop_at: float, think: tup
                 await ws.recv()
                 backoff = 0.5
                 while time.time() < stop_at:
-                    r = await run_turn(ws, random.choice(wavs), realtime=True, quiet=True)
+                    try:
+                        r = await run_turn(ws, random.choice(wavs), realtime=True, quiet=True)
+                    except (websockets.ConnectionClosed, OSError, asyncio.TimeoutError):
+                        # The connection died mid-turn (tunnel, handover, pod killed): a failed turn.
+                        stats_ref[0].add({"status": "connection_lost", "eos_to_first_audio_ms": None})
+                        raise
                     stats_ref[0].add(r)
                     if r["status"] in ("goaway", "draining"):
                         break
-                    await asyncio.sleep(random.uniform(*think))
+                    # Think time - but keep listening like a real head unit: a goaway or a
+                    # clean close between turns means "reconnect", not "a turn failed".
+                    try:
+                        msg = await asyncio.wait_for(ws.recv(), timeout=random.uniform(*think))
+                        if isinstance(msg, str) and json.loads(msg).get("type") == "goaway":
+                            stats_ref[0].reconnects += 1
+                            break
+                    except asyncio.TimeoutError:
+                        pass
+                    except websockets.ConnectionClosedOK:
+                        stats_ref[0].reconnects += 1
+                        break
         except Exception:
             # Jittered exponential backoff: never let a fleet reconnect in lockstep.
             await asyncio.sleep(random.uniform(0, backoff))
@@ -103,7 +120,7 @@ async def main() -> None:
     steps = [int(x) for x in args.steps.split(",")]
     rows = []
     print(f"{'cars':>5} {'turns':>6} {'turns/s':>8} {'p50':>6} {'p95':>6} {'p99':>6} "
-          f"{'act_p95':>7}  status")
+          f"{'act_p95':>7} {'reconn':>6}  status")
     for n in steps:
         stats_ref = [Stats()]
         t0 = time.time()
@@ -116,10 +133,11 @@ async def main() -> None:
         dur = time.time() - t0
         row = {"cars": n, "turns": turns, "turns_per_s": round(turns / dur, 2),
                "p50_ms": pct(st.lat, 50), "p95_ms": pct(st.lat, 95), "p99_ms": pct(st.lat, 99),
-               "action_p95_ms": pct(st.action, 95), "status": json.dumps(st.status)}
+               "action_p95_ms": pct(st.action, 95), "reconnects": st.reconnects,
+               "status": json.dumps(st.status)}
         rows.append(row)
         print(f"{n:>5} {turns:>6} {row['turns_per_s']:>8} {str(row['p50_ms']):>6} "
-              f"{str(row['p95_ms']):>6} {str(row['p99_ms']):>6} {str(row['action_p95_ms']):>7}  {st.status}")
+              f"{str(row['p95_ms']):>6} {str(row['p99_ms']):>6} {str(row['action_p95_ms']):>7} {st.reconnects:>6}  {st.status}")
     os.makedirs(os.path.dirname(args.csv) or ".", exist_ok=True)
     with open(args.csv, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
