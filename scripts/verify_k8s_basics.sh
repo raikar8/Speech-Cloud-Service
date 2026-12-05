@@ -212,10 +212,13 @@ run k get pods -l 'app in (broken-image,broken-config,broken-crash)'
 echo "--- describe broken-image (events)";  k describe pod -l app=broken-image  | grep -E "Failed|BackOff" | head -2
 echo "--- describe broken-config (events)"; k describe pod -l app=broken-config | grep -E "Error|not found" | head -2
 CRASH=$(k get pods -l app=broken-crash -o jsonpath='{.items[0].metadata.name}')
-echo "--- logs $CRASH (the crashed container's last words)"; k logs "$CRASH" --previous 2>/dev/null || k logs "$CRASH"; echo
+echo "--- logs $CRASH --previous"; k logs "$CRASH" --previous 2>&1 | tail -1
+echo "--- last termination (exit code + message)"
+k get pod "$CRASH" -o jsonpath='{.status.containerStatuses[0].lastState.terminated.exitCode} {.status.containerStatuses[0].lastState.terminated.message}'; echo
 check "image error found"  'k get pods -l app=broken-image --no-headers | grep -Eq "ErrImagePull|ImagePullBackOff"'
 check "config error found" 'k get pods -l app=broken-config --no-headers | grep -q CreateContainerConfigError'
 check "crash loop found"   'k get pods -l app=broken-crash --no-headers | grep -Eq "CrashLoopBackOff|Error"'
+check "crash reason readable from the pod status" 'k get pod "$CRASH" -o jsonpath={.status.containerStatuses[0].lastState.terminated.message} | grep -q MODEL_PATH'
 
 echo
 echo "### SUMMARY: $FAILS check(s) failed"

@@ -37,4 +37,7 @@ spec:
       containers:
         - name: c
           image: busybox:1.36
-          command: ["sh", "-c", "echo 'fatal: MODEL_PATH is not set' >&2; exit 1"]
+          command: ["sh", "-c", "echo 'fatal: MODEL_PATH is not set' >&2; sleep 1; exit 1"]
+          # Copy the last log lines into the pod status when the container fails,
+          # so the reason survives even if the log file is gone.
+          terminationMessagePolicy: FallbackToLogsOnError
