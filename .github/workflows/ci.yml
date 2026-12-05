@@ -71,7 +71,10 @@ jobs:
       - name: observability stack (workbook module 6)
         run: |
           sleep 20   # one Prometheus scrape + trace batch export
-          python scripts/check_observability.py
+          TRACE=$(docker compose -f deploy/compose/docker-compose.yml logs --no-log-prefix gateway \
+                  | grep '"turn.completed"' | tail -1 | python3 -c "import json,sys; print(json.loads(sys.stdin.read())['trace_id'])")
+          echo "trace_id from the gateway log: $TRACE"
+          python scripts/check_observability.py --trace-id "$TRACE"
       - if: always()
         run: docker compose -f deploy/compose/docker-compose.yml logs --tail=80
 

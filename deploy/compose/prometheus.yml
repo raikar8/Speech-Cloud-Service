@@ -7,20 +7,24 @@ scrape_configs:
     dns_sd_configs:
       - names: [gateway]
         type: A
+        refresh_interval: 5s   # default 30s misses containers that start late
         port: 8080
   - job_name: nlu
     metrics_path: /metrics/
     dns_sd_configs:
       - names: [nlu]
         type: A
+        refresh_interval: 5s   # default 30s misses containers that start late
         port: 8081
   - job_name: asr          # every replica, so per-pod load is visible after --scale
     dns_sd_configs:
       - names: [asr]
         type: A
+        refresh_interval: 5s   # default 30s misses containers that start late
         port: 9101
   - job_name: tts
     dns_sd_configs:
       - names: [tts]
         type: A
+        refresh_interval: 5s   # default 30s misses containers that start late
         port: 9102

@@ -51,14 +51,23 @@ async def stream_audio(ws, pcm: bytes, realtime: bool) -> None:
 
 
 async def run_turn(ws, wav_path: str, realtime: bool = True, barge_in_ms: int | None = None,
-                   quiet: bool = False) -> dict:
-    """One wake-word-to-reply interaction. Returns client-side measurements."""
+                   quiet: bool = False, server_endpointing: bool = False) -> dict:
+    """One wake-word-to-reply interaction. Returns client-side measurements.
+
+    server_endpointing=True: the car never sends end_of_speech; it keeps
+    streaming silence and the ASR server decides when the driver stopped.
+    """
     pcm = read_wav(wav_path)
     turn_id = uuid.uuid4().hex[:8]
     await ws.send(json.dumps({"type": "start_turn", "turn_id": turn_id}))
     await stream_audio(ws, pcm, realtime)
-    t_eos = time.perf_counter()
-    await ws.send(json.dumps({"type": "end_of_speech"}))
+    t_eos = time.perf_counter()          # the driver stopped talking (end of the clip)
+    silence_task = None
+    if server_endpointing:
+        silence = bytes(16000 * 2 * 3)   # up to 3 s of silence, like a live microphone
+        silence_task = asyncio.create_task(stream_audio(ws, silence, realtime=True))
+    else:
+        await ws.send(json.dumps({"type": "end_of_speech"}))
 
     result = {"turn_id": turn_id, "status": "no_reply", "final": "", "action": None,
               "eos_to_first_audio_ms": None, "eos_to_action_ms": None, "server": {}}
@@ -87,6 +96,9 @@ async def run_turn(ws, wav_path: str, realtime: bool = True, barge_in_ms: int | 
             print(f"   partial : {ev['text']}")
         elif kind == "final":
             result["final"] = ev["text"]
+            result["eos_to_final_ms"] = round((now - t_eos) * 1000)
+            if silence_task:
+                silence_task.cancel()
         elif kind == "action":
             result["action"] = ev["action"]
             result["eos_to_action_ms"] = round((now - t_eos) * 1000)
@@ -111,6 +123,8 @@ async def main() -> None:
     ap.add_argument("--fast", action="store_true", help="send audio as fast as possible (not realistic)")
     ap.add_argument("--session-id", default=None,
                     help="resume an earlier session (context comes back from Redis)")
+    ap.add_argument("--server-endpointing", action="store_true",
+                    help="never send end_of_speech; let the ASR server detect the end of the turn")
     ap.add_argument("--barge-in-ms", type=int, default=None,
                     help="cancel the reply this many ms after its first audio byte")
     args = ap.parse_args()
@@ -128,12 +142,14 @@ async def main() -> None:
         for path in args.wavs:
             name = os.path.splitext(os.path.basename(path))[0]
             print(f"\n>> {name}")
-            r = await run_turn(ws, path, realtime=not args.fast, barge_in_ms=args.barge_in_ms)
+            r = await run_turn(ws, path, realtime=not args.fast, barge_in_ms=args.barge_in_ms,
+                               server_endpointing=args.server_endpointing)
             print(f"   final   : {r['final']}")
             if r["action"]:
                 print(f"   action  : {r['action']['name']} {r['action']['args']}  "
                       f"(+{r['eos_to_action_ms']} ms after end of speech)")
             print(f"   status  : {r['status']}")
+            print(f"   car-side end-of-speech -> final transcript: {r.get('eos_to_final_ms')} ms")
             print(f"   car-side end-of-speech -> first audio: {r['eos_to_first_audio_ms']} ms")
             if r["server"]:
                 print(f"   server timings: {r['server']}")

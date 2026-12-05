@@ -92,7 +92,7 @@ services:
     depends_on: [prometheus]
 
   jaeger:
-    image: jaegertracing/jaeger:latest   # v2 image; accepts OTLP gRPC on 4317
+    image: jaegertracing/jaeger:2.23.0   # pinned: v2 accepts OTLP gRPC on 4317; query API is /api/v3
     ports: ["16686:16686"]
 
   ollama:
