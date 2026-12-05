@@ -107,3 +107,14 @@ and whether the PDB protected you during a node drain
 Write an adapter that implements the same `Asr` gRPC contract on top of
 Azure AI Speech streaming recognition. Nothing else changes - that is why
 the contract is a `.proto`, and why "build vs buy" is a per-tier decision.
+
+## 13. Hybrid arbitration: embedded vs cloud vs LLM
+`python clients/hybrid_arbiter.py` prints nine scenarios (tunnel, privacy
+mode, slow cloud, LLM proposing an out-of-range action...). Change the
+thresholds (`HIGH_CONF`, `LOW_CONF`, `DEADLINE_MS`) and predict each outcome
+before you run it.
+
+> "Vehicle commands the device is sure about execute on-device without
+> waiting for the cloud; knowledge requests wait for the cloud; the LLM is
+> the last resort inside the cloud, and nothing it proposes reaches the car
+> without a whitelist and range check."

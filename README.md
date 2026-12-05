@@ -62,6 +62,7 @@ vcl/nlu_service.py           intents/slots, LLM route, fallback
 vcl/session_store.py         Redis context (degrades, never fails a turn)
 vcl/telemetry.py             JSON logs, OpenTelemetry tracing, shared buckets
 clients/virtual_car.py       one realistic car (real-time pacing, barge-in, car-side latency)
+clients/hybrid_arbiter.py    head-unit logic: embedded ASR/NLU vs cloud NLU vs LLM
 loadtest/loadgen.py          step load test -> knee, CSV
 loadtest/locustfile.py       same, for Locust / Azure Load Testing
 sizing/profile_models.py     streams per core, RTF, memory on THIS machine
