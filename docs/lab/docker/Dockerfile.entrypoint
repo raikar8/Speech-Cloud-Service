@@ -1,0 +1,6 @@
+# Module 5a.6: the lab image with a start script. Build with
+#   --build-arg SCRIPT=entrypoint-noexec.sh   or   entrypoint-exec.sh
+FROM speech-cloud-service:dev
+ARG SCRIPT=entrypoint-exec.sh
+COPY docs/lab/docker/${SCRIPT} /app/start.sh
+CMD ["/app/start.sh"]

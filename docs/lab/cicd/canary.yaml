@@ -1,0 +1,42 @@
+# Module 7b.6: a canary by replica ratio. One Service selects app=hello-echo;
+# 3 stable pods + 1 canary pod means roughly 25% of new connections reach v2.
+# (A service mesh, Gateway API or Argo Rollouts gives exact percentages;
+# this shows the idea with nothing but core Kubernetes.)
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: echo-stable}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: hello-echo, track: stable}}
+  template:
+    metadata: {labels: {app: hello-echo, track: stable}}
+    spec:
+      containers:
+        - name: echo
+          image: hashicorp/http-echo:1.0
+          args: ["-text=v1", "-listen=:5678"]
+          ports: [{containerPort: 5678}]
+          readinessProbe: {httpGet: {path: /, port: 5678}, periodSeconds: 2}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: echo-canary}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: hello-echo, track: canary}}
+  template:
+    metadata: {labels: {app: hello-echo, track: canary}}
+    spec:
+      containers:
+        - name: echo
+          image: hashicorp/http-echo:1.0
+          args: ["-text=v2", "-listen=:5678"]
+          ports: [{containerPort: 5678}]
+          readinessProbe: {httpGet: {path: /, port: 5678}, periodSeconds: 2}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: hello-echo}
+spec:
+  selector: {app: hello-echo}      # no "track": both stable and canary get traffic
+  ports: [{port: 80, targetPort: 5678}]

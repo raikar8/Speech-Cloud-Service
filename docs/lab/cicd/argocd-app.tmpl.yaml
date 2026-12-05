@@ -1,0 +1,20 @@
+# Module 7b.5: GitOps. Argo CD watches a path in Git and keeps the cluster equal
+# to it. __REPO__ and __REVISION__ are filled in by scripts/verify_cicd.sh
+# (your fork's URL and a branch or commit).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: hello-prod
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: __REPO__
+    targetRevision: __REVISION__
+    path: docs/lab/k8s-basics/kustomize/overlays/prod
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gitops-demo
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true]

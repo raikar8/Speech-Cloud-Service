@@ -36,16 +36,31 @@ services:
       REDIS_URL: redis://redis:6379/0
       GATEWAY_MAX_SESSIONS: "200"
     ports: ["8080:8080"]
-    depends_on: [asr, tts, nlu, redis]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+    depends_on:   # start only when the model servers can actually serve
+      asr: {condition: service_healthy}
+      tts: {condition: service_healthy}
+      nlu: {condition: service_healthy}
+      redis: {condition: service_started}
 
   asr:
     <<: *app
     command: ["python", "-m", "vcl.asr_server"]
+    ports: ["127.0.0.1:50051:50051"]   # for tools/asr_eval.py and the CI quality gate
     environment:
       <<: *env
       SERVICE_NAME: asr
       ASR_MAX_STREAMS: "16"     # from sizing/profile_models.py on this machine
       ASR_NUM_THREADS: "1"
+    healthcheck:   # the port opens only after model load + warm-up
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 50051), 2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
     deploy:
       resources:
         limits: {cpus: "1.0", memory: 768M}
@@ -57,6 +72,11 @@ services:
       <<: *env
       SERVICE_NAME: tts
       TTS_WORKERS: "2"
+    healthcheck:   # the port opens only after model load + warm-up
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 50052), 2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
     deploy:
       resources:
         limits: {cpus: "1.0", memory: 768M}
@@ -69,6 +89,11 @@ services:
       SERVICE_NAME: nlu
       OLLAMA_URL: ${OLLAMA_URL:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:0.5b}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8081/healthz', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
 
   redis:
     image: redis:7-alpine

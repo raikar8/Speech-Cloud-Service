@@ -6,6 +6,7 @@ one ASR setting at a time and see exactly what it does to accuracy and latency.
     python tools/asr_eval.py                               # all clips in clients/audio
     python tools/asr_eval.py --target 127.0.0.1:50051 --realtime
     python tools/asr_eval.py --runs 3                      # repeat to see the noise
+    python tools/asr_eval.py --realtime --json /tmp/asr.json   # input for the CI quality gate
 
 Reference transcripts: clients/audio/transcripts.json (name -> sentence).
 WER = (substitutions + deletions + insertions) / reference words.
@@ -79,6 +80,7 @@ async def main() -> int:
     ap.add_argument("--audio-dir", default=os.path.join(ROOT, "clients", "audio"))
     ap.add_argument("--realtime", action="store_true", help="pace audio like a microphone")
     ap.add_argument("--runs", type=int, default=1)
+    ap.add_argument("--json", help="also write a summary here (input for scripts/quality_gate.py)")
     args = ap.parse_args()
 
     refs = json.load(open(os.path.join(args.audio_dir, "transcripts.json")))
@@ -106,6 +108,11 @@ async def main() -> int:
             print(f"{name:<18} {e / len(ref):>5.0%} {ms:>9.0f} {partials:>8}  {hyp}")
     print(f"\nWER {errors / words:.1%} ({errors}/{words} words) | final latency "
           f"median {statistics.median(lat):.0f} ms, max {max(lat):.0f} ms")
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump({"wer": round(errors / words, 4), "errors": errors, "words": words,
+                       "final_ms_median": round(statistics.median(lat), 1),
+                       "final_ms_max": round(max(lat), 1), "realtime": args.realtime}, f, indent=2)
     return 0
 
 

@@ -1,0 +1,9 @@
+# Module 5a.2: the SAME image as ../../../Dockerfile, built in the wrong order.
+# Copying the code before installing dependencies means every code change
+# invalidates the pip layer, so every build reinstalls everything.
+FROM python:3.12-slim
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 MODELS_DIR=/models
+WORKDIR /app
+COPY . .
+RUN pip install -r requirements.txt
+CMD ["python", "-m", "vcl.gateway"]

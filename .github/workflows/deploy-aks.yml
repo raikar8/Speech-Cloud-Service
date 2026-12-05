@@ -1,0 +1,65 @@
+name: deploy-aks
+# Manual deploy of one image digest to AKS (workbook module 7b.7). Nothing here
+# runs until you set it up: an Entra app with a federated credential for this
+# repo (no passwords stored), the repo variables below, and a GitHub
+# environment named "production" with yourself as required reviewer.
+#   vars.AZURE_CLIENT_ID, vars.AZURE_TENANT_ID, vars.AZURE_SUBSCRIPTION_ID
+#   vars.AKS_RESOURCE_GROUP, vars.AKS_CLUSTER, vars.ACR_NAME
+
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: "Image digest from the release notes (sha256:...)"
+        required: true
+      environment:
+        description: "Target environment"
+        type: choice
+        options: [staging, production]
+        default: staging
+
+permissions:
+  id-token: write     # OIDC token for Azure login, instead of a stored secret
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}   # never two deploys to one environment at once
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}  # "production" pauses here for approval
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: copy the released image from GHCR into ACR (same digest)
+        env:
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          az acr import --name "${{ vars.ACR_NAME }}" --force \
+            --source "ghcr.io/${{ github.repository_owner }}/speech-cloud-service@${DIGEST}" \
+            --image "speech-cloud-service:${DIGEST#sha256:}"
+      - uses: azure/aks-set-context@v4
+        with:
+          resource-group: ${{ vars.AKS_RESOURCE_GROUP }}
+          cluster-name: ${{ vars.AKS_CLUSTER }}
+      - name: pin the digest and apply
+        env:
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          cd deploy/azure
+          sed -i "s|<ACR>|${{ vars.ACR_NAME }}|" kustomization.yaml
+          kustomize edit set image "speech-cloud-service=${{ vars.ACR_NAME }}.azurecr.io/speech-cloud-service@${DIGEST}"
+          kubectl apply -k .
+      - name: wait for the rollout; undo on failure
+        run: |
+          for d in asr tts nlu gateway; do
+            if ! kubectl -n voice rollout status "deploy/$d" --timeout=600s; then
+              kubectl -n voice rollout undo "deploy/$d"; exit 1
+            fi
+          done
