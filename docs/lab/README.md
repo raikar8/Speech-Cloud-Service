@@ -35,6 +35,7 @@ Those sentences become your interview stories.
 | 4 | [Streaming TTS and barge-in](04-tts-bargein.md) | time to first audio, clause streaming, caching, barge-in, turn ids | 2 h |
 | 5 | [Capacity and choosing machines](05-capacity-machines.md) | Little's law, the knee, admission control, profiling, VM selection | 4 h |
 | 6 | [Observability](06-observability.md) | metrics, traces, logs, SLOs, PII, Datadog vs Azure Monitor | 3 h |
+| 7a | [Kubernetes basics on your laptop](07a-kubernetes-basics.md) | Pods, Deployments, Services, config, probes, rollouts, resources, scheduling, storage, HPA, Kustomize, Helm, debugging | 8-12 h |
 | 7 | [Kubernetes for streaming voice](07-kubernetes.md) | probes, drain, gRPC balancing, KEDA, PDBs, service links | 4-5 h |
 | 8 | [Resilience drills](08-resilience.md) | cellular networks, tunnels, outages, reconnect storms | 3 h |
 | 9 | [Moving to Azure](09-azure.md) | the Azure equivalent of every piece, cost, build vs buy | 3-6 h |
@@ -52,7 +53,8 @@ need only Python and Docker; 7 needs kind; 9 needs an Azure account.
 - [ ] 4 Streaming TTS and barge-in
 - [ ] 5 Capacity and choosing machines
 - [ ] 6 Observability
-- [ ] 7 Kubernetes
+- [ ] 7a Kubernetes basics
+- [ ] 7 Kubernetes for streaming voice
 - [ ] 8 Resilience drills
 - [ ] 9 Azure
 - [ ] 10 Capstone

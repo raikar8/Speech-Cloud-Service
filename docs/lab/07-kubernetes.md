@@ -8,7 +8,7 @@ does gRPC load balancing work in Kubernetes?", "What do you autoscale on?"
 are standard for cloud speech roles, and most candidates answer from blog posts.
 You'll answer from drills.
 
-**Before you start:** install kind, kubectl and helm (module 0). Docker
+**Before you start:** finish [module 7a](07a-kubernetes-basics.md) if Kubernetes is new to you. Install kind, kubectl and helm (module 0). Docker
 Desktop needs at least 8 GB RAM for this module. Stop Level 0 and Compose
 (`make stop-local; make down`).
 
