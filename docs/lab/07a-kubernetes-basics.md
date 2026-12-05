@@ -12,7 +12,7 @@ questions: a probe fails, a node is drained, memory runs out, a rollout goes bad
 
 > **Verified on every push.** `scripts/verify_k8s_basics.sh` runs every
 > exercise below on a 3-node kind cluster (Kubernetes v1.35) in CI and checks
-> the outcome (35 checks). All expected results are from those runs. You can
+> the outcome (31 checks). All expected results are from those runs. You can
 > run the same script yourself at the end, to compare with your own results.
 
 ## Setup
