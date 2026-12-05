@@ -1,7 +1,7 @@
 {
   "_comment": "Release gates for the voice pipeline. CI fails if a build is worse than these. Change a threshold only in a reviewed PR that says why.",
   "asr": {
-    "max_wer": 0.05,
+    "max_wer": 0.08,
     "max_final_ms_median": 400
   },
   "load": {

@@ -12,7 +12,14 @@ run()   { echo "\$ $*"; "$@"; }
 check() { if eval "$2"; then echo "CHECK OK   - $1"; else echo "CHECK FAIL - $1"; FAILS=$((FAILS+1)); fi; }
 secs()  { local t0=$(date +%s.%N); "$@" > /tmp/build.log 2>&1; local rc=$?; python3 -c "print(round($(date +%s.%N)-$t0,1))"; return $rc; }
 ctx_mb() { grep -oE "transferring context: [0-9.]+[kMG]?B" /tmp/build.log | tail -1 | python3 -c "
-import re,sys; v,u=re.search(r'([0-9.]+)([kMG]?)B',sys.stdin.read()).groups(); print(round(float(v)*{'':1e-6,'k':1e-3,'M':1,'G':1e3}[u],1))"; }
+import re,sys; v,u=re.search(r'([0-9.]+)([kMG]?)B',sys.stdin.read()).groups(); print(round(float(v)*{'':1e-6,'k':1e-3,'M':1,'G':1e3}[u],2))"; }
+pip_cached() { python3 - <<'PY'
+import re
+log = open("/tmp/build.log").read()
+step = re.search(r"^#(\d+) \[[^\]]*\] RUN pip install", log, re.M).group(1)
+raise SystemExit(0 if re.search(rf"^#{step} CACHED", log, re.M) else 1)
+PY
+}
 size_mb() { docker image inspect "$1" --format '{{.Size}}' | python3 -c "import sys; print(round(int(sys.stdin.read())/1e6))"; }
 cleanup() { docker rm -f gw gw-noexec gw-exec cache cpu-hog lab-registry >/dev/null 2>&1; docker network rm labnet >/dev/null 2>&1; git checkout -q -- vcl/gateway.py; rm -rf models/dummy-ignore-me.bin /tmp/noignore; }
 trap cleanup EXIT
@@ -30,16 +37,17 @@ check "runs as a non-root user" '[ "$(docker run --rm $IMG id -u)" = 10001 ]'
 step "5a.2 Layer cache: dependency layer first (good) vs code first (bad)"
 echo "# cache-buster $(date +%s%N)" >> vcl/gateway.py
 T=$(secs docker build --progress=plain -t $IMG .); echo "good order, after a code change: ${T}s"
-grep -E "pip install|CACHED" /tmp/build.log | grep -i "pip install" | head -2
-check "good order reuses the pip layer" 'grep -q "CACHED \[.*RUN pip install" /tmp/build.log'
+grep -A1 "RUN pip install" /tmp/build.log | head -2
+check "good order reuses the pip layer" 'pip_cached'
 secs docker build --progress=plain -f docs/lab/docker/Dockerfile.bad-order -t lab:bad-order . >/dev/null
 echo "# cache-buster $(date +%s%N)" >> vcl/gateway.py
 T=$(secs docker build --progress=plain -f docs/lab/docker/Dockerfile.bad-order -t lab:bad-order .); echo "bad order, after a code change: ${T}s"
-check "bad order re-runs pip install" '! grep -q "CACHED \[.*RUN pip install" /tmp/build.log'
+grep -A1 "RUN pip install" /tmp/build.log | head -2
+check "bad order re-runs pip install" '! pip_cached'
 git checkout -q -- vcl/gateway.py
 
 step "5a.3 Build context and .dockerignore"
-mkdir -p models && head -c 300000000 /dev/zero > models/dummy-ignore-me.bin
+mkdir -p models && head -c 300000000 /dev/urandom > models/dummy-ignore-me.bin   # stands in for model files
 docker build --progress=plain -t lab:ctx . > /tmp/build.log 2>&1
 WITH=$(ctx_mb); echo "build context with .dockerignore:    ${WITH} MB"
 mkdir -p /tmp/noignore && tar --exclude=.git --exclude=.dockerignore -cf - . | tar -xf - -C /tmp/noignore
@@ -65,7 +73,7 @@ run curl -s localhost:8080/ready; echo
 run docker logs --tail 3 gw
 run docker exec gw sh -c 'id; touch /app/x 2>&1; cat /proc/1/cmdline | tr "\0" " "; echo'
 check "gateway ready behind a read-only root filesystem" 'curl -fs localhost:8080/ready | grep -q true'
-check "root filesystem is read-only" 'docker exec gw sh -c "touch /app/x" 2>&1 | grep -q "Read-only"'
+check "root filesystem is read-only" '[[ "$(docker exec gw sh -c "touch /app/x" 2>&1)" == *Read-only* ]]'
 
 step "5a.6 PID 1 and signals: why exec matters"
 T=$(secs docker stop gw); echo "docker stop (exec-form CMD, python is PID 1): ${T}s, exit code $(docker inspect gw --format '{{.State.ExitCode}}')"
@@ -115,14 +123,20 @@ step "5a.10 Registry, tags and digests"
 run docker run -d --name lab-registry -p 5000:5000 registry:2
 sleep 3
 docker tag $IMG localhost:5000/voice/gateway:1.0
+# A registry is just an HTTP API; the digest is the hash of the image manifest.
+digest() { curl -sI -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json" \
+  http://localhost:5000/v2/voice/gateway/manifests/1.0 | tr -d '\r' | awk 'tolower($1)=="docker-content-digest:"{print $2}'; }
 docker push -q localhost:5000/voice/gateway:1.0 >/dev/null
-D1=$(docker inspect localhost:5000/voice/gateway:1.0 --format '{{index .RepoDigests 0}}'); echo "pushed 1.0 -> $D1"
+D1=$(digest); echo "pushed 1.0 -> $D1"
+run curl -s http://localhost:5000/v2/voice/gateway/tags/list; echo
 printf 'FROM %s\nLABEL rebuilt="%s"\n' $IMG "$(date +%s%N)" | docker build -q -t localhost:5000/voice/gateway:1.0 - >/dev/null
 docker push -q localhost:5000/voice/gateway:1.0 >/dev/null
-D2=$(docker inspect localhost:5000/voice/gateway:1.0 --format '{{index .RepoDigests 0}}'); echo "pushed 1.0 again -> $D2"
-check "same tag, different content -> different digest" '[ "$D1" != "$D2" ]'
-docker rmi -f localhost:5000/voice/gateway:1.0 >/dev/null; docker pull -q "$D1" >/dev/null
-check "the old digest still pulls the old image" 'docker image inspect "$D1" >/dev/null'
+D2=$(digest); echo "pushed 1.0 again -> $D2"
+check "same tag, different content -> different digest" '[ -n "$D1" ] && [ "$D1" != "$D2" ]'
+docker rmi -f localhost:5000/voice/gateway:1.0 >/dev/null
+run docker pull -q "localhost:5000/voice/gateway@$D1"
+check "the old digest still pulls the old image (no rebuilt label)" \
+  '[ -z "$(docker image inspect localhost:5000/voice/gateway@$D1 --format "{{index .Config.Labels \"rebuilt\"}}")" ]'
 
 step "5a.11 Lint and scan the image"
 echo "\$ hadolint Dockerfile"
