@@ -51,6 +51,18 @@ Then work through [`docs/exercises.md`](docs/exercises.md): load test,
 barge-in, admission control, gRPC balancing, rolling-update drain,
 fleet sizing and machine selection.
 
+## Tests and verification
+
+| Command | What it checks |
+|---|---|
+| `make test-unit` | 64 unit tests: NLU rules and LLM fallback, hybrid arbitration and the LLM action guard, session store degradation, clause splitting, percentiles, sizing math, drain endpoint access |
+| `make test` | + 16 integration tests on real models and sockets: full turns, partials while speaking, context across reconnect, stale-event handling after barge-in, admission control, ASR/NLU/TTS outages, gateway capacity, graceful drain, metrics |
+| `make smoke` | one command turn + one context turn against any running deployment (Compose, kind, AKS) |
+| GitHub Actions (`.github/workflows/ci.yml`) | unit, integration with Redis, Compose and kustomize validation + kubeconform, a Docker Compose smoke run, and a kind cluster smoke run |
+
+The tests were checked against deliberate bugs (stale-event filter removed, ASR
+admission control removed, LLM guard disabled): each one makes a test fail.
+
 ## Repository layout
 
 ```
@@ -67,6 +79,9 @@ loadtest/loadgen.py          step load test -> knee, CSV
 loadtest/locustfile.py       same, for Locust / Azure Load Testing
 sizing/profile_models.py     streams per core, RTF, memory on THIS machine
 sizing/capacity_calculator.py fleet -> pods -> VM shape (bin-packing, zone redundancy)
+tests/unit, tests/integration  pytest suites (make test)
+scripts/smoke_test.py        smoke test for any deployment
+.github/workflows/ci.yml     CI: tests, manifests, Compose and kind smoke runs
 deploy/compose/              Compose + Prometheus + Grafana dashboard + Jaeger
 deploy/k8s/                  kind cluster, manifests, KEDA ScaledObjects
 deploy/azure/                AKS overlay and Azure service mapping
@@ -81,9 +96,7 @@ errors carry `fallback: on_device` so the head unit can degrade gracefully.
 ## Notes
 
 - `sherpa-onnx` is pinned to 1.12.40: in testing, 2.0.3 could not phonemize Piper voices.
-- The Python services and the load tools were run end to end during development;
-  the Docker/Compose/kind/AKS files were syntax-checked but not run in that
-  environment (no container registry access there). First run on your machine
-  may need small fixes - bring the error back and fix it together.
+- The Compose and kind paths are exercised by CI (see the Actions tab); the AKS
+  overlay is rendered and schema-checked in CI but needs an Azure subscription to run.
 - Not production code: no auth/mTLS on the car connection, no Opus codec
   (raw PCM to keep it readable), single-language rules NLU.

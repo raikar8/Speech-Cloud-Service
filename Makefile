@@ -3,14 +3,14 @@ PY ?= python3
 COMPOSE = docker compose -f deploy/compose/docker-compose.yml
 CLUSTER = voice-lab
 
-.PHONY: help setup models audio proto run-local stop-local car load locust profile size \
+.PHONY: help setup models audio proto test test-unit smoke run-local stop-local car load locust profile size \
         up down kind-up kind-deploy kind-keda kind-down
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
 setup: ## create .venv and install Python deps
-	$(PY) -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt grpcio-tools locust websocket-client scipy
+	$(PY) -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt grpcio-tools locust websocket-client scipy pytest
 
 models: ## download open-source models into ./models (~450 MB)
 	./scripts/download_models.sh
@@ -21,6 +21,15 @@ audio: ## synthesize test commands into clients/audio
 proto: ## regenerate gRPC stubs from proto/voice.proto
 	$(PY) -m grpc_tools.protoc -Iproto --python_out=vcl --grpc_python_out=vcl proto/voice.proto
 	sed -i.bak 's/^import voice_pb2 as voice__pb2/from . import voice_pb2 as voice__pb2/' vcl/voice_pb2_grpc.py && rm -f vcl/voice_pb2_grpc.py.bak
+
+test-unit: ## fast unit tests (no models needed)
+	$(PY) -m pytest tests/unit -q
+
+test: ## unit + integration tests (starts real services; needs `make models`)
+	$(PY) -m pytest -q
+
+smoke: ## smoke-test a running deployment on localhost:8080
+	$(PY) scripts/smoke_test.py --url ws://localhost:8080/v1/voice
 
 # ---- Level 0: plain processes (fastest feedback loop) ----
 run-local: ## start asr, tts, nlu, gateway as local processes (logs in /tmp/vcl)

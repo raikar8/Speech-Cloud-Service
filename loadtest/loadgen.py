@@ -22,6 +22,7 @@ import asyncio
 import csv
 import glob
 import json
+import math
 import os
 import random
 import sys
@@ -34,10 +35,12 @@ from virtual_car import run_turn  # noqa: E402
 
 
 def pct(values: list[float], p: float) -> float | None:
+    """Nearest-rank percentile: the smallest value with at least p% of samples at or below it."""
     if not values:
         return None
     v = sorted(values)
-    return v[min(len(v) - 1, int(round(p / 100 * (len(v) - 1))))]
+    k = max(1, math.ceil(p / 100 * len(v)))
+    return v[min(k, len(v)) - 1]
 
 
 class Stats:

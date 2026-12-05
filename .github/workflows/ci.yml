@@ -1,0 +1,101 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt pytest
+      - run: pytest tests/unit -q
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - uses: actions/cache@v4
+        with:
+          path: models
+          key: models-${{ hashFiles('scripts/download_models.sh') }}
+      - run: ./scripts/download_models.sh
+      - run: pip install -r requirements.txt pytest
+      - run: pytest tests/integration -q
+        env:
+          TEST_REDIS_URL: redis://127.0.0.1:6379/0
+
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: compose file is valid
+        run: docker compose -f deploy/compose/docker-compose.yml config -q
+      - name: kustomize renders (kind and AKS overlays)
+        run: |
+          kubectl kustomize deploy/k8s > /tmp/k8s.yaml
+          sed "s|<ACR>|example|" deploy/azure/kustomization.yaml > /tmp/az-kustomization.yaml
+          cp -r deploy /tmp/deploy && cp /tmp/az-kustomization.yaml /tmp/deploy/azure/kustomization.yaml
+          kubectl kustomize /tmp/deploy/azure > /tmp/aks.yaml
+          grep -q "persistentVolumeClaim" /tmp/aks.yaml
+      - name: schemas (kubeconform)
+        run: |
+          docker run --rm -v /tmp:/work ghcr.io/yannh/kubeconform:latest \
+            -summary -strict -ignore-missing-schemas /work/k8s.yaml /work/aks.yaml
+
+  compose-smoke:
+    needs: [unit]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - uses: actions/cache@v4
+        with:
+          path: models
+          key: models-${{ hashFiles('scripts/download_models.sh') }}
+      - run: ./scripts/download_models.sh
+      - run: docker compose -f deploy/compose/docker-compose.yml up -d --build gateway asr tts nlu redis
+      - run: pip install websockets
+      - run: python scripts/smoke_test.py --url ws://localhost:8080/v1/voice
+      - if: always()
+        run: docker compose -f deploy/compose/docker-compose.yml logs --tail=80
+
+  kind-smoke:
+    needs: [unit]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - uses: actions/cache@v4
+        with:
+          path: models
+          key: models-${{ hashFiles('scripts/download_models.sh') }}
+      - run: ./scripts/download_models.sh
+      - run: sed "s|__MODELS__|${{ github.workspace }}/models|g" deploy/k8s/kind-config.tmpl.yaml > /tmp/kind-config.yaml
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: voice-lab
+          config: /tmp/kind-config.yaml
+      - run: docker build -t speech-cloud-service:dev .
+      - run: kind load docker-image speech-cloud-service:dev --name voice-lab
+      - run: kubectl apply -k deploy/k8s
+      - run: for d in redis asr tts nlu gateway; do kubectl -n voice rollout status deploy/$d --timeout=300s; done
+      - run: pip install websockets
+      - run: python scripts/smoke_test.py --url ws://localhost:8080/v1/voice
+      - if: always()
+        run: |
+          kubectl -n voice get pods -o wide
+          kubectl -n voice logs deploy/gateway --tail=50 || true
+          kubectl -n voice logs deploy/asr --tail=30 || true
