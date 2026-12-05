@@ -75,6 +75,10 @@ jobs:
                   | grep '"turn.completed"' | tail -1 | python3 -c "import json,sys; print(json.loads(sys.stdin.read())['trace_id'])")
           echo "trace_id from the gateway log: $TRACE"
           python scripts/check_observability.py --trace-id "$TRACE"
+      - name: no transcripts in any log (workbook 6.6)
+        run: |
+          n=$(docker compose -f deploy/compose/docker-compose.yml logs | grep -ci "twenty two degrees\|a bit warmer" || true)
+          echo "log lines containing transcript words: $n"; test "$n" -eq 0
       - if: always()
         run: docker compose -f deploy/compose/docker-compose.yml logs --tail=80
 

@@ -37,7 +37,6 @@ Your laptop will give different numbers; measuring them is the point.
 ```bash
 make setup && . .venv/bin/activate      # Python 3.12 venv + deps
 make models                              # ~450 MB of open-source models from GitHub
-make audio                               # spoken test commands -> clients/audio/
 ```
 
 | Level | Command | You learn |
@@ -47,9 +46,10 @@ make audio                               # spoken test commands -> clients/audio
 | 2 · Kubernetes (kind) | `make kind-up kind-deploy kind-keda` | node pools, probes, drain, PDBs, KEDA autoscaling |
 | 3 · Azure (AKS) | [`deploy/azure/README.md`](deploy/azure/README.md) | the managed equivalents and what changes in production |
 
-Then work through [`docs/exercises.md`](docs/exercises.md): load test,
-barge-in, admission control, gRPC balancing, rolling-update drain,
-fleet sizing and machine selection.
+Then work through the **[lab workbook](docs/lab/README.md)**: eleven modules
+of step-by-step exercises for interview preparation, each with predictions,
+exact commands, reference results, self-tests with answers and interview
+drills, ending in a 45-minute mock system-design interview.
 
 ## Tests and verification
 
@@ -79,6 +79,8 @@ loadtest/loadgen.py          step load test -> knee, CSV
 loadtest/locustfile.py       same, for Locust / Azure Load Testing
 sizing/profile_models.py     streams per core, RTF, memory on THIS machine
 sizing/capacity_calculator.py fleet -> pods -> VM shape (bin-packing, zone redundancy)
+docs/lab/                    the interview lab workbook (modules 0-10)
+tools/                       asr_eval, tts_probe, netem_proxy, add_noise, make_pause_clip
 tests/unit, tests/integration  pytest suites (make test)
 scripts/smoke_test.py        smoke test for any deployment
 .github/workflows/ci.yml     CI: tests, manifests, Compose and kind smoke runs

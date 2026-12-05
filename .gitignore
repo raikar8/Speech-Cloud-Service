@@ -8,3 +8,4 @@ sizing/profile_*.json
 *.tar.bz2
 .venv/
 dump.rdb
+notes/

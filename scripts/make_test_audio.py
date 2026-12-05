@@ -47,7 +47,13 @@ def to_16k(x: np.ndarray, sr: int) -> np.ndarray:
 
 
 def main() -> None:
-    os.makedirs(OUT, exist_ok=True)
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", default=OUT, help="output folder (default: clients/audio, the committed "
+                    "reference set; synthesis is not bit-exact, so regenerating changes the clips)")
+    args = ap.parse_args()
+    out = args.out
+    os.makedirs(out, exist_ok=True)
     models = os.getenv("MODELS_DIR", "models")
     tts_server.VOICE_DIR = os.getenv("TEST_VOICE_DIR", f"{models}/vits-piper-en_US-lessac-medium")
     tts = tts_server.build_tts()
@@ -58,7 +64,7 @@ def main() -> None:
         audio = np.asarray(tts.generate(text, sid=0, speed=1.0).samples, dtype=np.float32)
         audio = to_16k(audio, tts.sample_rate)
         pcm = (np.clip(np.concatenate([lead, audio, tail]), -1, 1) * 32767).astype(np.int16)
-        path = os.path.join(OUT, f"{name}.wav")
+        path = os.path.join(out, f"{name}.wav")
         with wave.open(path, "wb") as w:
             w.setnchannels(1)
             w.setsampwidth(2)
@@ -66,7 +72,7 @@ def main() -> None:
             w.writeframes(pcm.tobytes())
         print(f"{path}  {len(pcm) / sr:.2f}s  '{text}'")
     import json
-    with open(os.path.join(OUT, "transcripts.json"), "w") as f:
+    with open(os.path.join(out, "transcripts.json"), "w") as f:
         json.dump(COMMANDS, f, indent=2)  # references for tools/asr_eval.py
 
 

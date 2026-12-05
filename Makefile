@@ -3,6 +3,8 @@ PY ?= python3
 COMPOSE = docker compose -f deploy/compose/docker-compose.yml
 CLUSTER = voice-lab
 
+# shortcuts used in docs/lab
+.PHONY: asr-eval check-obs drill-rollout drill-keda
 .PHONY: help setup models audio proto test test-unit smoke run-local stop-local car load locust profile size \
         up down kind-up kind-deploy kind-keda kind-down
 
@@ -15,7 +17,7 @@ setup: ## create .venv and install Python deps
 models: ## download open-source models into ./models (~450 MB)
 	./scripts/download_models.sh
 
-audio: ## synthesize test commands into clients/audio
+audio: ## re-synthesize the test commands (overwrites the committed reference clips)
 	$(PY) scripts/make_test_audio.py
 
 proto: ## regenerate gRPC stubs from proto/voice.proto
@@ -30,6 +32,18 @@ test: ## unit + integration tests (starts real services; needs `make models`)
 
 smoke: ## smoke-test a running deployment on localhost:8080
 	$(PY) scripts/smoke_test.py --url ws://localhost:8080/v1/voice
+
+asr-eval: ## WER + final latency of the running ASR (workbook module 2)
+	$(PY) tools/asr_eval.py --realtime
+
+check-obs: ## check Prometheus/Jaeger/Grafana after `make up` + traffic (module 6)
+	$(PY) scripts/check_observability.py
+
+drill-rollout: ## rolling update of the gateway under load, kind/AKS (module 7)
+	./scripts/drill_rollout.sh
+
+drill-keda: ## KEDA scales ASR on active streams, kind/AKS (module 7)
+	./scripts/drill_keda.sh
 
 # ---- Level 0: plain processes (fastest feedback loop) ----
 run-local: ## start asr, tts, nlu, gateway as local processes (logs in /tmp/vcl)
