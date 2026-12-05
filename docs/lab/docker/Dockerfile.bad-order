@@ -1,4 +1,4 @@
-# Module 5a.2: the SAME image as ../../../Dockerfile, built in the wrong order.
+# module 6a.2: the SAME image as ../../../Dockerfile, built in the wrong order.
 # Copying the code before installing dependencies means every code change
 # invalidates the pip layer, so every build reinstalls everything.
 FROM python:3.12-slim

@@ -56,6 +56,7 @@ services:
       SERVICE_NAME: asr
       ASR_MAX_STREAMS: "16"     # from sizing/profile_models.py on this machine
       ASR_NUM_THREADS: "1"
+      ASR_TAIL_PADDING_S: ${ASR_TAIL_PADDING_S:-0.6}   # workbook 2.4 and 7b.4
     healthcheck:   # the port opens only after model load + warm-up
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 50051), 2)"]
       interval: 3s

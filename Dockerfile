@@ -3,7 +3,7 @@
 #
 # Layer order matters for build speed: dependencies (change rarely) are
 # installed BEFORE the code (changes often) is copied, so a code change
-# reuses the cached dependency layer. See workbook module 5a.
+# reuses the cached dependency layer. See workbook module 6a.
 ARG BASE=python:3.12-slim
 FROM ${BASE}
 

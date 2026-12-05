@@ -3,7 +3,7 @@ name: ci
 #   fast feedback : lint, unit, manifests            (every push, ~1 min)
 #   build once    : image -> scan -> push by digest  (the artifact that gets promoted)
 #   prove it works: integration, compose-smoke + quality gate, kind-smoke + drills
-#   learning labs : docker-basics (5a), k8s-basics (7a), cicd-drills (7b)
+#   learning labs : docker-basics (6a), k8s-basics (7a), cicd-drills (7b)
 
 on:
   push:
@@ -109,7 +109,8 @@ jobs:
           IMG=localhost:5000/speech-cloud-service@${{ steps.build.outputs.digest }}
           docker pull -q "$IMG"
           TRIVY="docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest"
-          $TRIVY image --quiet --scanners vuln --severity HIGH,CRITICAL "$IMG" | tail -40
+          $TRIVY image --quiet --scanners vuln --severity HIGH,CRITICAL --format json "$IMG" > trivy.json
+          python3 scripts/trivy_summary.py trivy.json | tee -a "$GITHUB_STEP_SUMMARY"
           $TRIVY image --quiet --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 "$IMG"
       - name: SBOM (CycloneDX)
         run: |
@@ -134,7 +135,7 @@ jobs:
       - run: docker compose -f deploy/compose/docker-compose.yml up -d --build
       - run: pip install websockets
       - run: python scripts/smoke_test.py --url ws://localhost:8080/v1/voice
-      - name: every service reports healthy (workbook 5a)
+      - name: every service reports healthy (workbook 6a)
         run: docker compose -f deploy/compose/docker-compose.yml ps --format '{{.Service}} {{.Status}}'
       - name: quality gate - ASR accuracy and load latency (workbook 7b.4)
         run: |
@@ -142,6 +143,13 @@ jobs:
           python tools/asr_eval.py --realtime --json /tmp/asr.json
           python loadtest/loadgen.py --steps 6 --step-seconds 60 --csv /tmp/load.csv
           python scripts/quality_gate.py --asr /tmp/asr.json --load /tmp/load.csv
+      - name: the gate can fail - ASR without tail padding must be blocked (workbook 7b.4)
+        run: |
+          F=deploy/compose/docker-compose.yml
+          ASR_TAIL_PADDING_S=0 docker compose -f $F up -d --wait asr
+          python tools/asr_eval.py --realtime --json /tmp/asr-bad.json
+          if python scripts/quality_gate.py --asr /tmp/asr-bad.json; then echo "gate did NOT block a known regression"; exit 1; fi
+          docker compose -f $F up -d --wait asr
       - name: observability stack (workbook module 6)
         run: |
           sleep 20   # one Prometheus scrape + trace batch export
@@ -206,7 +214,7 @@ jobs:
       - run: ./scripts/verify_k8s_basics.sh
 
   docker-basics:
-    # Runs every exercise of workbook module 5a (Docker).
+    # Runs every exercise of workbook module 6a (Docker).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
