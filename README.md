@@ -20,13 +20,13 @@ Free to run locally; the same design maps one-to-one onto Azure (AKS).
    └──────── metrics (Prometheus) · traces (OTLP→Jaeger) · JSON logs (stdout) ────────┘
 ```
 
-## Measured in testing (2 vCPU cloud VM, CPU only)
+## Measured in testing (2 vCPU cloud VM, CPU only; CI smoke runs on GitHub runners)
 
 | | |
 |---|---|
 | End of speech → vehicle action sent | ~60–110 ms |
-| End of speech → first audio byte (car side) | ~65–215 ms, p95 161 ms at 8 cars |
-| Load test knee (this VM) | between 8 and 16 concurrent cars (p95 161 → 313 ms) |
+| End of speech → first audio byte (car side) | ~65–215 ms, p95 161–183 ms at 8 cars (two runs) |
+| Load test knee (this VM) | between 8 and 16 concurrent cars (p95 161 → 313 ms; rerun 183 → 308 ms) |
 | ASR batching | 1 stream = 0.07 of real time; 16 streams together = 0.54 |
 | ASR model memory / TTS per instance | ~134 MB / ~102 MB (+~35 MB Python runtime each) |
 

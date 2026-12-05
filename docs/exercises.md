@@ -45,7 +45,8 @@ that bug was found while building this lab.
 `make load` (asyncio) or `make locust` (Locust).
 
 Read `loadtest/results.csv`: p95 stays flat, then bends upward. On a 2-vCPU
-test VM the bend came between 8 and 16 concurrent cars (p95 161 ms -> 313 ms).
+test VM the bend came between 8 and 16 concurrent cars (p95 161 -> 313 ms; a
+rerun gave 183 -> 308 ms).
 Your laptop will differ: that is the point of measuring.
 
 > "I size from the measured knee, not from CPU%. The scaling threshold is the
@@ -118,3 +119,12 @@ before you run it.
 > waiting for the cloud; knowledge requests wait for the cloud; the LLM is
 > the last resort inside the cloud, and nothing it proposes reaches the car
 > without a whitelist and range check."
+
+## 14. Break it on purpose (tests)
+`make test`, then remove one safeguard and run it again: the stale `turn_id`
+filter in `clients/virtual_car.py`, the `ASR_MAX_STREAMS` check in
+`vcl/asr_server.py`, or `enableServiceLinks: false` in `deploy/k8s/` (the kind
+job in CI goes red: pods crash because Kubernetes injects `ASR_PORT=tcp://...`).
+
+> "I verify safeguards by mutating them and watching a test fail; a test that
+> can't fail proves nothing."
