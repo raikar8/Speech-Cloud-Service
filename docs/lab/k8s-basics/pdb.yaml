@@ -1,0 +1,7 @@
+# 7a.8 Disruption budget: keep at least 2 of 3 "web" pods during voluntary disruptions.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: web}
+spec:
+  minAvailable: 2
+  selector: {matchLabels: {app: web}}

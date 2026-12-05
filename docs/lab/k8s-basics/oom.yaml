@@ -1,0 +1,13 @@
+# 7a.7 Resources: the program allocates 100 MiB; the limit is 50 MiB -> OOMKilled.
+apiVersion: v1
+kind: Pod
+metadata: {name: oom-demo}
+spec:
+  restartPolicy: Never
+  containers:
+    - name: hog
+      image: python:3.12-alpine
+      command: ["python", "-c", "b = bytearray(100 * 1024 * 1024); import time; time.sleep(30)"]
+      resources:
+        requests: {cpu: 100m, memory: 50Mi}
+        limits: {cpu: 100m, memory: 50Mi}      # requests == limits -> QoS Guaranteed

@@ -119,3 +119,14 @@ jobs:
           kubectl -n voice get hpa,scaledobject || true
           kubectl -n voice logs deploy/gateway --tail=50 || true
           kubectl -n voice logs deploy/asr --tail=30 || true
+
+  k8s-basics:
+    # Runs every exercise of workbook module 7a on a 3-node kind cluster.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: learn
+          config: docs/lab/k8s-basics/kind-basics.yaml
+      - run: ./scripts/verify_k8s_basics.sh

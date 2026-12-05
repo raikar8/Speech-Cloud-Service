@@ -1,0 +1,10 @@
+# Module 7a: a 3-node learning cluster (1 control plane, 2 workers).
+#   kind create cluster --name learn --config docs/lab/k8s-basics/kind-basics.yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - {containerPort: 30081, hostPort: 8081}   # 7a.3 NodePort
+  - role: worker
+  - role: worker

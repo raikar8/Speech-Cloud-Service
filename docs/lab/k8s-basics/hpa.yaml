@@ -1,0 +1,34 @@
+# 7a.10 CPU autoscaling: a deliberately small CPU request makes scaling easy to trigger.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cpu-app}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: cpu-app}}
+  template:
+    metadata: {labels: {app: cpu-app}}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27
+          resources:
+            requests: {cpu: 20m}
+            limits: {cpu: 200m}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cpu-app}
+spec:
+  selector: {app: cpu-app}
+  ports: [{port: 80}]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: cpu-app}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: cpu-app}
+  minReplicas: 1
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 50}}

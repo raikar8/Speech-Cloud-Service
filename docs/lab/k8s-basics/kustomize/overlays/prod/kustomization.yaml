@@ -1,0 +1,7 @@
+# 7a.11 The prod overlay changes only what differs from the base.
+resources: [../../base]
+namePrefix: prod-
+replicas:
+  - {name: hello, count: 3}
+images:
+  - {name: nginx, newTag: "1.27-alpine"}
