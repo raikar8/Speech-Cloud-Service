@@ -1,0 +1,6 @@
+models
+.git
+**/__pycache__
+clients/out
+loadtest/results.csv
+*.tar.bz2

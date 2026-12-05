@@ -1,0 +1,10 @@
+models
+__pycache__/
+*.pyc
+clients/out/
+loadtest/results.csv
+sizing/profile_*.json
+!sizing/profile_example_2vcpu.json
+*.tar.bz2
+.venv/
+dump.rdb

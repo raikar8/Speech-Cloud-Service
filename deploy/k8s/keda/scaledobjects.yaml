@@ -1,0 +1,52 @@
+# Scale on BUSINESS metrics, not CPU. Thresholds come from the load test knee
+# and sizing/profile_models.py, minus a safety margin.
+# Requires KEDA (local: helm install keda kedacore/keda -n keda --create-namespace;
+# AKS: az aks update --enable-keda).
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: asr, namespace: voice}
+spec:
+  scaleTargetRef: {name: asr}
+  minReplicaCount: 1
+  maxReplicaCount: 6
+  pollingInterval: 5
+  cooldownPeriod: 120            # scale in slowly; scale-in kills warm capacity
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.voice.svc.cluster.local:9090
+        query: sum(asr_active_streams)
+        threshold: "8"           # target streams per pod (measured max 16 at 70% load)
+  # Production idea: add a `cron` trigger to pre-scale before commute peaks.
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: gateway, namespace: voice}
+spec:
+  scaleTargetRef: {name: gateway}
+  minReplicaCount: 2
+  maxReplicaCount: 6
+  pollingInterval: 5
+  cooldownPeriod: 300
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.voice.svc.cluster.local:9090
+        query: sum(gateway_active_sessions)
+        threshold: "100"         # open connections per pod, not CPU
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: tts, namespace: voice}
+spec:
+  scaleTargetRef: {name: tts}
+  minReplicaCount: 1
+  maxReplicaCount: 4
+  pollingInterval: 5
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.voice.svc.cluster.local:9090
+        # queue wait p95 above 50 ms -> add a replica
+        query: histogram_quantile(0.95, sum(rate(tts_queue_wait_seconds_bucket[1m])) by (le))
+        threshold: "0.05"

@@ -1,0 +1,26 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: gateway
+    metrics_path: /metrics/
+    dns_sd_configs:
+      - names: [gateway]
+        type: A
+        port: 8080
+  - job_name: nlu
+    metrics_path: /metrics/
+    dns_sd_configs:
+      - names: [nlu]
+        type: A
+        port: 8081
+  - job_name: asr          # every replica, so per-pod load is visible after --scale
+    dns_sd_configs:
+      - names: [asr]
+        type: A
+        port: 9101
+  - job_name: tts
+    dns_sd_configs:
+      - names: [tts]
+        type: A
+        port: 9102

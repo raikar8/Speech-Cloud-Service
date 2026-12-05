@@ -1,0 +1,121 @@
+# Speech tier: stateful streaming model servers on the "speech" node pool.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: asr
+  namespace: voice
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: asr}}
+  template:
+    metadata:
+      labels: {app: asr}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9101"}
+    spec:
+      nodeSelector: {pool: speech}
+      # Longer than ASR_DRAIN_GRACE_S: in-flight turns finish before the kill.
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname   # topology.kubernetes.io/zone on AKS
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: {matchLabels: {app: asr}}
+      containers:
+        - name: asr
+          image: speech-cloud-service:dev
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "vcl.asr_server"]
+          envFrom: [{configMapRef: {name: voice-config}}]
+          env:
+            - {name: SERVICE_NAME, value: asr}
+            - {name: ASR_NUM_THREADS, value: "1"}
+            - {name: ASR_MAX_STREAMS, value: "16"}   # measured with sizing/profile_models.py
+          ports:
+            - {name: grpc, containerPort: 50051}
+            - {name: metrics, containerPort: 9101}
+          # The port opens only after model load + warm-up, so this is honest.
+          readinessProbe:
+            tcpSocket: {port: 50051}
+            periodSeconds: 3
+          # Lenient: a busy model server must not be restarted for being slow.
+          livenessProbe:
+            tcpSocket: {port: 50051}
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            # requests = limits for CPU-bound inference -> Guaranteed QoS,
+            # no noisy-neighbour throttling surprises in latency.
+            requests: {cpu: "1", memory: 512Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          volumeMounts: [{name: models, mountPath: /models, readOnly: true}]
+      volumes:
+        - name: models
+          hostPath: {path: /models, type: Directory}   # Azure: PVC on Azure Files / node cache
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: asr-headless
+  namespace: voice
+spec:
+  clusterIP: None          # DNS returns every pod IP -> client-side gRPC balancing
+  selector: {app: asr}
+  ports: [{name: grpc, port: 50051}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: asr                # normal ClusterIP (L4, per-connection) for comparison
+  namespace: voice
+spec:
+  selector: {app: asr}
+  ports: [{name: grpc, port: 50051}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tts
+  namespace: voice
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: tts}}
+  template:
+    metadata:
+      labels: {app: tts}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9102"}
+    spec:
+      nodeSelector: {pool: speech}
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: tts
+          image: speech-cloud-service:dev
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "vcl.tts_server"]
+          envFrom: [{configMapRef: {name: voice-config}}]
+          env:
+            - {name: SERVICE_NAME, value: tts}
+            - {name: TTS_WORKERS, value: "1"}
+          ports:
+            - {name: grpc, containerPort: 50052}
+            - {name: metrics, containerPort: 9102}
+          readinessProbe:
+            tcpSocket: {port: 50052}
+            periodSeconds: 3
+          resources:
+            requests: {cpu: "1", memory: 512Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          volumeMounts: [{name: models, mountPath: /models, readOnly: true}]
+      volumes:
+        - name: models
+          hostPath: {path: /models, type: Directory}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tts-headless
+  namespace: voice
+spec:
+  clusterIP: None
+  selector: {app: tts}
+  ports: [{name: grpc, port: 50052}]

@@ -1,0 +1,20 @@
+# Level 2: a local Kubernetes cluster (kind = Kubernetes in Docker).
+# `make kind-up` renders __MODELS__ to the absolute path of ./models.
+# On Windows run everything inside WSL2, with the repo on the Linux filesystem.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - {containerPort: 30080, hostPort: 8080}   # gateway WebSocket
+      - {containerPort: 30090, hostPort: 9090}   # prometheus
+    extraMounts:
+      - {hostPath: __MODELS__, containerPath: /models, readOnly: true}
+  - role: worker
+    labels: {pool: cpu}
+    extraMounts:
+      - {hostPath: __MODELS__, containerPath: /models, readOnly: true}
+  - role: worker
+    labels: {pool: speech}     # stands in for a GPU / compute-optimized node pool
+    extraMounts:
+      - {hostPath: __MODELS__, containerPath: /models, readOnly: true}

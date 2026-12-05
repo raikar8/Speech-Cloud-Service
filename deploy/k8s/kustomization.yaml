@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 00-namespace-config.yaml
+  - 10-asr-tts.yaml
+  - 20-gateway-nlu.yaml
+  - 30-prometheus.yaml
+# KEDA objects are applied separately (needs the KEDA CRDs): make kind-keda

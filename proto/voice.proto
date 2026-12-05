@@ -1,0 +1,48 @@
+// Internal contracts between the voice gateway and the model servers.
+// The car never speaks gRPC: it talks WebSocket to the gateway.
+// Regenerate stubs with:  make proto
+syntax = "proto3";
+
+package voice;
+
+// ---------- Streaming ASR (bidirectional) ----------
+// One RPC = one utterance (one "turn"). The stream is stateful: the
+// recognizer keeps encoder/decoder state for it, so every chunk of the
+// turn must land on the same ASR pod. New turns can go anywhere.
+service Asr {
+  rpc Recognize(stream AudioChunk) returns (stream AsrEvent);
+}
+
+message AudioChunk {
+  bytes pcm16 = 1;          // mono, little-endian 16-bit PCM
+  int32 sample_rate = 2;    // 16000 in this lab
+  bool end_of_speech = 3;   // car-side VAD says the user stopped talking
+}
+
+message AsrEvent {
+  enum Kind {
+    PARTIAL = 0;
+    FINAL = 1;
+  }
+  Kind kind = 1;
+  string text = 2;
+  bool endpoint_detected = 3;  // true if the server decided the turn ended
+}
+
+// ---------- Streaming TTS (server streaming) ----------
+// Audio comes back clause by clause so the car can start playing
+// before the whole sentence is synthesized.
+service Tts {
+  rpc Synthesize(TtsRequest) returns (stream TtsChunk);
+}
+
+message TtsRequest {
+  string text = 1;
+  float speed = 2;  // 1.0 = normal
+}
+
+message TtsChunk {
+  bytes pcm16 = 1;
+  int32 sample_rate = 2;
+  bool last = 3;
+}

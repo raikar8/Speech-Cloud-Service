@@ -1,0 +1,104 @@
+# Level 1: the whole system on one laptop with Docker Compose.
+#   docker compose -f deploy/compose/docker-compose.yml up --build
+#   Gateway   ws://localhost:8080/v1/voice
+#   Grafana   http://localhost:3000   (anonymous viewer, dashboard "Speech Cloud Service")
+#   Prometheus http://localhost:9090
+#   Jaeger    http://localhost:16686  (traces: one per turn, gateway -> asr -> nlu -> tts)
+# Scale ASR and watch gRPC load balancing:  ... up --scale asr=3
+# Optional local LLM:  OLLAMA_URL=http://ollama:11434 docker compose ... --profile llm up
+#   then: docker compose ... exec ollama ollama pull qwen2.5:0.5b
+
+x-app: &app
+  build:
+    context: ../..
+  image: speech-cloud-service:dev
+  volumes:
+    - ../../models:/models:ro
+  environment: &env
+    MODELS_DIR: /models
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
+    OTEL_EXPORTER_OTLP_INSECURE: "true"
+  restart: unless-stopped
+
+services:
+  gateway:
+    <<: *app
+    command: ["python", "-m", "vcl.gateway"]
+    environment:
+      <<: *env
+      SERVICE_NAME: gateway
+      # dns:/// + round_robin: gRPC resolves ALL asr container IPs and spreads
+      # turns across them. Change to pick_first to see one replica take everything.
+      ASR_TARGET: dns:///asr:50051
+      TTS_TARGET: dns:///tts:50052
+      GRPC_LB_POLICY: round_robin
+      NLU_URL: http://nlu:8081
+      REDIS_URL: redis://redis:6379/0
+      GATEWAY_MAX_SESSIONS: "200"
+    ports: ["8080:8080"]
+    depends_on: [asr, tts, nlu, redis]
+
+  asr:
+    <<: *app
+    command: ["python", "-m", "vcl.asr_server"]
+    environment:
+      <<: *env
+      SERVICE_NAME: asr
+      ASR_MAX_STREAMS: "16"     # from sizing/profile_models.py on this machine
+      ASR_NUM_THREADS: "1"
+    deploy:
+      resources:
+        limits: {cpus: "1.0", memory: 768M}
+
+  tts:
+    <<: *app
+    command: ["python", "-m", "vcl.tts_server"]
+    environment:
+      <<: *env
+      SERVICE_NAME: tts
+      TTS_WORKERS: "2"
+    deploy:
+      resources:
+        limits: {cpus: "1.0", memory: 768M}
+
+  nlu:
+    <<: *app
+    command: ["uvicorn", "vcl.nlu_service:app", "--host", "0.0.0.0", "--port", "8081"]
+    environment:
+      <<: *env
+      SERVICE_NAME: nlu
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:0.5b}
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["9090:9090"]
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+
+  jaeger:
+    image: jaegertracing/jaeger:latest   # v2 image; accepts OTLP gRPC on 4317
+    ports: ["16686:16686"]
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["llm"]
+    volumes: [ollama:/root/.ollama]
+
+volumes:
+  ollama: {}

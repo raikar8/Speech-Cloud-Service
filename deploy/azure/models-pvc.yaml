@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: models
+  namespace: voice
+spec:
+  accessModes: [ReadWriteMany]      # many ASR/TTS pods read the same files
+  storageClassName: azurefile-csi   # built-in AKS storage class (Azure Files)
+  resources:
+    requests: {storage: 5Gi}

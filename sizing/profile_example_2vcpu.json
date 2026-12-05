@@ -1,0 +1,115 @@
+{
+  "host": {
+    "hostname": "vm",
+    "cpu_count": 2,
+    "machine": "x86_64",
+    "processor": "x86_64"
+  },
+  "target_load": 0.7,
+  "asr": {
+    "per_threads": {
+      "1": {
+        "rows": [
+          {
+            "streams": 1,
+            "load": 0.061,
+            "keeps_up": true,
+            "mean_batch": 1.0,
+            "mem_per_stream_mb": 0.01
+          },
+          {
+            "streams": 4,
+            "load": 0.156,
+            "keeps_up": true,
+            "mean_batch": 4.0,
+            "mem_per_stream_mb": 5.15
+          },
+          {
+            "streams": 16,
+            "load": 0.528,
+            "keeps_up": true,
+            "mean_batch": 16.0,
+            "mem_per_stream_mb": 7.64
+          },
+          {
+            "streams": 24,
+            "load": 0.777,
+            "keeps_up": true,
+            "mean_batch": 24.0,
+            "mem_per_stream_mb": 2.88
+          },
+          {
+            "streams": 32,
+            "load": 1.008,
+            "keeps_up": false,
+            "mean_batch": 32.0,
+            "mem_per_stream_mb": 3.75
+          }
+        ],
+        "max_streams_at_target": 16,
+        "streams_per_thread": 16.0
+      },
+      "2": {
+        "rows": [
+          {
+            "streams": 1,
+            "load": 0.107,
+            "keeps_up": true,
+            "mean_batch": 1.0,
+            "mem_per_stream_mb": 0.0
+          },
+          {
+            "streams": 4,
+            "load": 0.18,
+            "keeps_up": true,
+            "mean_batch": 4.0,
+            "mem_per_stream_mb": 0.01
+          },
+          {
+            "streams": 16,
+            "load": 0.487,
+            "keeps_up": true,
+            "mean_batch": 16.0,
+            "mem_per_stream_mb": 2.66
+          },
+          {
+            "streams": 24,
+            "load": 0.733,
+            "keeps_up": true,
+            "mean_batch": 24.0,
+            "mem_per_stream_mb": 0.89
+          },
+          {
+            "streams": 32,
+            "load": 0.939,
+            "keeps_up": true,
+            "mean_batch": 32.0,
+            "mem_per_stream_mb": 2.85
+          }
+        ],
+        "max_streams_at_target": 16,
+        "streams_per_thread": 8.0
+      }
+    },
+    "memory": {
+      "model_mb": 134.4,
+      "runtime_mb": 35.3
+    }
+  },
+  "tts": {
+    "per_threads": {
+      "1": {
+        "rtf": 0.054,
+        "audio_s_per_compute_s": 18.6
+      },
+      "2": {
+        "rtf": 0.038,
+        "audio_s_per_compute_s": 26.3
+      }
+    },
+    "memory": {
+      "model_mb": 102.4,
+      "runtime_mb": 35.4
+    }
+  }
+}

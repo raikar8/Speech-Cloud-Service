@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: voice
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: voice-config
+  namespace: voice
+data:
+  MODELS_DIR: /models
+  # Headless services + round_robin: the gateway's gRPC client sees every
+  # ASR/TTS pod IP and spreads turns across them (L7, per call). With a
+  # normal ClusterIP + pick_first, one HTTP/2 connection pins all turns
+  # from a gateway pod to ONE asr pod. Try both in exercise 6.
+  ASR_TARGET: dns:///asr-headless.voice.svc.cluster.local:50051
+  TTS_TARGET: dns:///tts-headless.voice.svc.cluster.local:50052
+  GRPC_LB_POLICY: round_robin
+  NLU_URL: http://nlu.voice.svc.cluster.local:8081
+  REDIS_URL: redis://redis.voice.svc.cluster.local:6379/0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: voice
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: redis}}
+  template:
+    metadata: {labels: {app: redis}}
+    spec:
+      nodeSelector: {pool: cpu}
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          args: ["--save", "", "--appendonly", "no"]
+          ports: [{containerPort: 6379}]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: voice
+spec:
+  selector: {app: redis}
+  ports: [{port: 6379}]

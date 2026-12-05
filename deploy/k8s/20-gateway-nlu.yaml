@@ -1,0 +1,106 @@
+# CPU tier: the car-facing gateway (stateful connections) and NLU (stateless).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: voice
+spec:
+  replicas: 2
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}   # never drop below current capacity
+  selector: {matchLabels: {app: gateway}}
+  template:
+    metadata:
+      labels: {app: gateway}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8080", prometheus.io/path: /metrics/}
+    spec:
+      nodeSelector: {pool: cpu}
+      # Must exceed DRAIN_TIMEOUT_S + time to finish the last turn.
+      terminationGracePeriodSeconds: 90
+      containers:
+        - name: gateway
+          image: speech-cloud-service:dev
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "vcl.gateway"]
+          envFrom: [{configMapRef: {name: voice-config}}]
+          env:
+            - {name: SERVICE_NAME, value: gateway}
+            - {name: GATEWAY_MAX_SESSIONS, value: "200"}
+            - {name: DRAIN_TIMEOUT_S, value: "60"}
+          ports: [{name: ws, containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /ready, port: 8080}   # 503 while draining -> removed from Service
+            periodSeconds: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 10
+          lifecycle:
+            preStop:
+              # Blocks until sessions have moved away (or DRAIN_TIMEOUT_S), THEN SIGTERM.
+              exec:
+                command: ["python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8080/admin/drain', method='POST'), timeout=80)"]
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+            limits: {memory: 512Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: voice
+spec:
+  type: NodePort           # Azure: Application Gateway for Containers / L4 LB in front
+  selector: {app: gateway}
+  ports: [{name: ws, port: 8080, targetPort: 8080, nodePort: 30080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nlu
+  namespace: voice
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: nlu}}
+  template:
+    metadata:
+      labels: {app: nlu}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8081", prometheus.io/path: /metrics/}
+    spec:
+      nodeSelector: {pool: cpu}
+      containers:
+        - name: nlu
+          image: speech-cloud-service:dev
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "vcl.nlu_service:app", "--host", "0.0.0.0", "--port", "8081"]
+          envFrom: [{configMapRef: {name: voice-config}}]
+          env: [{name: SERVICE_NAME, value: nlu}]
+          ports: [{containerPort: 8081}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8081}
+            periodSeconds: 3
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nlu
+  namespace: voice
+spec:
+  selector: {app: nlu}
+  ports: [{port: 8081}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: gateway, namespace: voice}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: gateway}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: asr, namespace: voice}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: asr}}
