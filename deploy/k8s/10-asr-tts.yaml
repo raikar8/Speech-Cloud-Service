@@ -12,6 +12,9 @@ spec:
       labels: {app: asr}
       annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9101"}
     spec:
+      # Off: Kubernetes would inject ASR_PORT=tcp://... / GATEWAY_PORT=tcp://... for the
+      # Services named asr/gateway, overwriting our own *_PORT settings (CI caught this).
+      enableServiceLinks: false
       nodeSelector: {pool: speech}
       # Longer than ASR_DRAIN_GRACE_S: in-flight turns finish before the kill.
       terminationGracePeriodSeconds: 30
@@ -85,6 +88,9 @@ spec:
       labels: {app: tts}
       annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9102"}
     spec:
+      # Off: Kubernetes would inject ASR_PORT=tcp://... / GATEWAY_PORT=tcp://... for the
+      # Services named asr/gateway, overwriting our own *_PORT settings (CI caught this).
+      enableServiceLinks: false
       nodeSelector: {pool: speech}
       terminationGracePeriodSeconds: 20
       containers:

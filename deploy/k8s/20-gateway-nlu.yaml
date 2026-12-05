@@ -14,6 +14,9 @@ spec:
       labels: {app: gateway}
       annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8080", prometheus.io/path: /metrics/}
     spec:
+      # Off: Kubernetes would inject ASR_PORT=tcp://... / GATEWAY_PORT=tcp://... for the
+      # Services named asr/gateway, overwriting our own *_PORT settings (CI caught this).
+      enableServiceLinks: false
       nodeSelector: {pool: cpu}
       # Must exceed DRAIN_TIMEOUT_S + time to finish the last turn.
       terminationGracePeriodSeconds: 90
@@ -66,6 +69,9 @@ spec:
       labels: {app: nlu}
       annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8081", prometheus.io/path: /metrics/}
     spec:
+      # Off: Kubernetes would inject ASR_PORT=tcp://... / GATEWAY_PORT=tcp://... for the
+      # Services named asr/gateway, overwriting our own *_PORT settings (CI caught this).
+      enableServiceLinks: false
       nodeSelector: {pool: cpu}
       containers:
         - name: nlu

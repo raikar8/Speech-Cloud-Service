@@ -31,6 +31,9 @@ spec:
   template:
     metadata: {labels: {app: redis}}
     spec:
+      # Off: Kubernetes would inject ASR_PORT=tcp://... / GATEWAY_PORT=tcp://... for the
+      # Services named asr/gateway, overwriting our own *_PORT settings (CI caught this).
+      enableServiceLinks: false
       nodeSelector: {pool: cpu}
       containers:
         - name: redis
