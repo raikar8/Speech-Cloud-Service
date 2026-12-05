@@ -260,7 +260,25 @@ docker compose -f deploy/compose/docker-compose.yml up -d asr      # restore (pa
 **Predict, then check.** CI runs this exact experiment after every passing
 gate, to prove the gate can fail (a gate that never fails proves nothing):
 
-__NEGATIVE__
+**Expected (CI run):**
+```
+clip                 WER  final ms partials  hypothesis
+warmer               20%         5        2  MAKE IT A BIT
+navigate_airport     25%         1        3  NAVIGATE TO THE AIR
+play_jazz            50%         5        3  PLAY SOME JARZ MUS
+open_window          50%         4        4  OPENED THE DRIVER WI
+...
+WER 22.0% (9/41 words) | final latency median 4 ms, max 5 ms
+FAIL  asr.wer                21.9% (limit 8.0%)
+PASS  asr.final_ms_median    4 ms (limit 400 ms)
+
+quality gate: FAILED asr.wer
+```
+
+Read it as an architect: the change made finalization **12x faster** (4 ms vs
+47 ms) and would look like a great latency win on a dashboard, while cutting
+the last word of most commands. "Turn on the air condition", "navigate to the
+air". That's why the gate checks accuracy and latency together.
 
 **Why the WER limit is 8 % and not 5 %:** the reference run measured 4.9 %
 on 41 words. One extra error is 2.4 points. A gate set right at the current

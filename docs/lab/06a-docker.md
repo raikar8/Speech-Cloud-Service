@@ -133,10 +133,15 @@ rm models/dummy-ignore-me.bin
 
 **Expected (CI run):**
 ```
-__CTX__
+COPY . . with .dockerignore:    image 106 MB
+COPY . . without .dockerignore: context 301.63 MB, image 406 MB
+-rw-r--r-- 1 root root 300000000 Dec  5 18:55 dummy-ignore-me.bin
+/app/.git
 ```
 
-Two lessons. BuildKit only sends the paths a Dockerfile `COPY`s, so the lab's
+(With `.dockerignore` the context transfer was tiny partly because BuildKit
+sends only what changed since the previous build; the image size is the
+number to compare.) Two lessons. BuildKit only sends the paths a Dockerfile `COPY`s, so the lab's
 Dockerfile (which copies named folders) is safe either way. With `COPY . .`
 everything not in `.dockerignore` goes into the image: models, `.git` (your
 whole history), and any `.env` file with secrets. Keep a `.dockerignore`
@@ -255,13 +260,19 @@ docker run -d --name cpu-hog --cpus 0.5 python:3.12-slim python -c "while True: 
 sleep 5; docker stats --no-stream cpu-hog; docker rm -f cpu-hog
 ```
 
-**Expected (CI run):**
+**Expected (CI runs):**
 ```
 exit code: 137
-OOMKilled=true ExitCode=137
+OOMKilled=true ExitCode=137        (one run showed OOMKilled=false, see below)
 NAME      CPU %     MEM USAGE / LIMIT
 cpu-hog   50.14%    4.258MiB / 15.61GiB
 ```
+
+Exit code 137 (128 + SIGKILL) is the reliable signal. Docker's `OOMKilled`
+flag can read `false` on cgroup v2 hosts even when the kernel's OOM killer did
+it (one of our CI runs showed exactly that); `dmesg` or the cgroup's
+`memory.events` (`oom_kill` count) confirms it. Kubernetes reports the
+reason as `OOMKilled` from the kubelet, as you saw in 7a.7.
 
 Same cgroup mechanics as Kubernetes limits (7a.7): over the memory limit the
 kernel kills the process; over the CPU quota it is *throttled*, never killed.

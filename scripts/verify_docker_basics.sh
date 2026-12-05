@@ -98,7 +98,8 @@ step "6a.7 Resource limits: memory and CPU"
 docker run --name oom --memory 64m --memory-swap 64m python:3.12-slim \
     python -c "b = bytearray(200 * 1024 * 1024)" ; echo "exit code: $?"
 run docker inspect oom --format 'OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}'
-check "over the memory limit -> OOMKilled, exit 137" '[ "$(docker inspect oom --format {{.State.OOMKilled}})" = true ]'
+# Exit 137 is the reliable signal; the OOMKilled flag can be false on cgroup v2 hosts.
+check "over the memory limit -> killed, exit 137" '[ "$(docker inspect oom --format {{.State.ExitCode}})" = 137 ]'
 docker rm oom >/dev/null
 docker run -d --name cpu-hog --cpus 0.5 python:3.12-slim python -c "while True: pass" >/dev/null; sleep 6
 run docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' cpu-hog
