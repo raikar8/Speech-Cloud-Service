@@ -15,6 +15,9 @@ busy() { k run "tmp-$RANDOM" --rm -i --restart=Never --image=busybox:1.36 --quie
 
 step "7a.1 Cluster"
 run k get nodes
+echo "\$ kubectl wait --for=condition=Ready nodes --all   (workers need a few seconds for networking)"
+k wait --for=condition=Ready nodes --all --timeout=180s
+run k get nodes
 check "3 nodes Ready" '[ "$(k get nodes --no-headers | grep -c " Ready")" -eq 3 ]'
 
 step "7a.2 Deployments and self-healing"
@@ -26,6 +29,8 @@ run k delete pod "$VICTIM" --wait=false
 sleep 3
 run k get pods -l app=web
 k wait --for=condition=available deploy/web --timeout=60s >/dev/null
+T0=$(date +%s); k wait --for=delete pod/"$VICTIM" --timeout=90s >/dev/null
+echo "old pod finished terminating after $(( $(date +%s) - T0 )) more seconds (graceful shutdown)"
 check "back to 3 ready replicas" '[ "$(k get deploy web -o jsonpath={.status.readyReplicas})" = 3 ]'
 check "the deleted pod name is gone" '! k get pods -l app=web --no-headers | grep -q "$VICTIM"'
 run k scale deploy/web --replicas=5
@@ -91,18 +96,27 @@ step "7a.6 Probes"
 run k apply -f probes.yaml
 sleep 20
 run k get pods -l app=probed
-run k get endpoints probed
+eps() { k get endpointslices -l kubernetes.io/service-name=probed \
+  -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]} ready={.conditions.ready}{"\n"}{end}'; }
+echo "\$ kubectl get endpointslices -l kubernetes.io/service-name=probed (addresses + ready flag)"; eps
 k describe pod -l app=probed | grep -m1 "Readiness probe failed" || true
 check "pods run but are never Ready" '[ "$(k get pods -l app=probed --no-headers | grep -c "0/1")" -eq 2 ]'
-check "service has no endpoints" '[ -z "$(k get endpoints probed -o jsonpath={.subsets})" ]'
+check "service routes to no pod (both endpoints ready=false)" '[ "$(eps | grep -c "ready=true")" -eq 0 ] && [ "$(eps | grep -c "ready=false")" -eq 2 ]'
 run k patch deploy probed --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/path","value":"/"}]'
 k rollout status deploy/probed --timeout=90s >/dev/null
-run k get endpoints probed
-check "after the fix: 2 endpoints" '[ "$(k get endpoints probed -o jsonpath={.subsets[0].addresses[*].ip} | wc -w)" -eq 2 ]'
+sleep 3
+echo "\$ (endpointslices after the fix)"; eps
+check "after the fix: 2 ready endpoints" '[ "$(eps | grep -c "ready=true")" -eq 2 ]'
 run k apply -f liveness.yaml
-sleep 45
+k wait --for=condition=ready pod/liveness-demo --timeout=60s >/dev/null
+T0=$(date +%s)
+for i in $(seq 1 40); do
+  [ "$(k get pod liveness-demo -o jsonpath='{.status.containerStatuses[0].restartCount}')" -ge 1 ] && break; sleep 3
+done
+echo "first restart $(( $(date +%s) - T0 )) s after the pod became ready (file removed at 15 s)"
 run k get pod liveness-demo
 k describe pod liveness-demo | grep -m1 "Liveness probe failed" || true
+k get events --field-selector involvedObject.name=liveness-demo -o custom-columns=AGE:.lastTimestamp,REASON:.reason,MSG:.message --no-headers | grep -E "Killing|Unhealthy" | head -3
 check "liveness restarted the container" '[ "$(k get pod liveness-demo -o jsonpath={.status.containerStatuses[0].restartCount})" -ge 1 ]'
 
 step "7a.7 Rolling update, rollback, resources"
@@ -197,7 +211,8 @@ sleep 40
 run k get pods -l 'app in (broken-image,broken-config,broken-crash)'
 echo "--- describe broken-image (events)";  k describe pod -l app=broken-image  | grep -E "Failed|BackOff" | head -2
 echo "--- describe broken-config (events)"; k describe pod -l app=broken-config | grep -E "Error|not found" | head -2
-echo "--- logs broken-crash --previous";    k logs -l app=broken-crash --previous 2>/dev/null | tail -1 || k logs -l app=broken-crash | tail -1
+CRASH=$(k get pods -l app=broken-crash -o jsonpath='{.items[0].metadata.name}')
+echo "--- logs $CRASH (the crashed container's last words)"; k logs "$CRASH" --previous 2>/dev/null || k logs "$CRASH"; echo
 check "image error found"  'k get pods -l app=broken-image --no-headers | grep -Eq "ErrImagePull|ImagePullBackOff"'
 check "config error found" 'k get pods -l app=broken-config --no-headers | grep -q CreateContainerConfigError'
 check "crash loop found"   'k get pods -l app=broken-crash --no-headers | grep -Eq "CrashLoopBackOff|Error"'
