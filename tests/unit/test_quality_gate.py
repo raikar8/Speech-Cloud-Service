@@ -56,3 +56,13 @@ def test_repo_gate_file_is_valid():
     gates = json.load(open(os.path.join(qg.ROOT, "ci", "quality_gates.json")))
     assert set(gates) >= {"asr", "load"}
     assert 0 < gates["asr"]["max_wer"] < 1 and 0 < gates["load"]["min_ok_ratio"] <= 1
+
+
+def test_entity_gate_applies_when_reported(tmp_path):
+    gates = {"asr": {**GATES["asr"], "max_entity_error_rate": 0.25}, "load": GATES["load"]}
+    args = _write(tmp_path, {"wer": 0.04, "final_ms_median": 50, "entity_error_rate": 0.5}, [ROW])
+    (tmp_path / "gates.json").write_text(json.dumps(gates))
+    assert qg.main(args) == 1
+    args = _write(tmp_path, {"wer": 0.04, "final_ms_median": 50, "entity_error_rate": 0.125}, [ROW])
+    (tmp_path / "gates.json").write_text(json.dumps(gates))
+    assert qg.main(args) == 0

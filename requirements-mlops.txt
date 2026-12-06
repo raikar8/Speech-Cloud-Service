@@ -1,0 +1,10 @@
+# Tools for workbook module 7c (data, features, MLOps). Not needed by the services.
+duckdb>=1.1
+pyarrow>=17
+mlflow-skinny>=2.16
+aiokafka>=0.11
+redis>=5.0
+av>=13
+grpcio>=1.86
+protobuf>=7.35
+numpy>=1.26

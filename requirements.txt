@@ -12,3 +12,9 @@ prometheus-client>=0.20
 opentelemetry-api>=1.27
 opentelemetry-sdk>=1.27
 opentelemetry-exporter-otlp-proto-grpc>=1.27
+# Opus uplink decoding (workbook 2b): FFmpeg with libopus, no system packages needed
+av>=13
+# Turn records to Kafka / Event Hubs (workbook 7c)
+aiokafka>=0.11
+# Builds bpe.vocab for ASR contextual biasing (workbook 2b)
+sentencepiece>=0.2

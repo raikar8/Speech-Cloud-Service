@@ -2,9 +2,12 @@
 
 Car <-> gateway protocol (one WebSocket per car, kept open across turns):
 
-  car -> gateway   {"type":"hello","session_id":"...","device_id":"...","car_sw":"..."}
-                   {"type":"start_turn","turn_id":"..."}       (wake word fired)
-                   <binary>  PCM16 mono 16 kHz, ~20 ms frames  (real-time paced)
+  car -> gateway   {"type":"hello","session_id":"...","device_id":"...","car_sw":"...",
+                    "frontend":"...","locale":"en-US","codec":"pcm16"|"opus",
+                    "consent":{"audio":false},"biasing":["CONTACT NAME", ...]}
+                   {"type":"start_turn","turn_id":"...",
+                    "context":{"speed_band":"50-80","noise_db":62,"network":"lte"}}
+                   <binary>  PCM16 mono 16 kHz, or one Opus packet, per ~20 ms (real-time paced)
                    {"type":"end_of_speech"}                    (car VAD)
                    {"type":"cancel"}                           (barge-in)
                    {"type":"bye"}
@@ -44,6 +47,7 @@ from prometheus_client import Counter, Gauge, Histogram, make_asgi_app
 from . import voice_pb2, voice_pb2_grpc
 from .session_store import SessionStore
 from .telemetry import LATENCY_BUCKETS, inject_headers, log_event, setup, tracer
+from .turn_record import REGION, SCHEMA_VERSION, AudioCapture, sink_from_url, vehicle_hash
 
 log = setup("gateway")
 
@@ -58,6 +62,9 @@ MAX_SESSIONS = int(os.getenv("GATEWAY_MAX_SESSIONS", "200"))
 TURN_TIMEOUT_S = float(os.getenv("TURN_TIMEOUT_S", "30"))
 DRAIN_TIMEOUT_S = float(os.getenv("DRAIN_TIMEOUT_S", "60"))
 SAMPLE_RATE = 16000
+GATEWAY_VERSION = os.getenv("GATEWAY_VERSION", "py-1")
+TURN_SINK = os.getenv("TURN_SINK", "")
+MAX_CAPTURE_BYTES = 30 * SAMPLE_RATE * 2  # never buffer more than 30 s of audio per turn
 
 SESSIONS = Gauge("gateway_active_sessions", "Open car WebSocket sessions on this pod")
 TURNS_ACTIVE = Gauge("gateway_active_turns", "Turns in progress on this pod")
@@ -69,6 +76,8 @@ E2E = Histogram("gateway_eos_to_first_audio_seconds",
 EOS_TO_ACTION = Histogram("gateway_eos_to_action_seconds",
                           "End of speech to vehicle action sent", buckets=LATENCY_BUCKETS)
 STAGE = Histogram("gateway_stage_seconds", "Per-stage latency", ["stage"], buckets=LATENCY_BUCKETS)
+UPLINK = Counter("gateway_uplink_bytes_total", "Audio bytes received from cars", ["codec"])
+CAPTURED = Counter("gateway_captured_turns_total", "Consented turns whose audio was kept")
 
 
 class State:
@@ -78,6 +87,8 @@ class State:
     tts: voice_pb2_grpc.TtsStub
     http: httpx.AsyncClient
     store: SessionStore
+    sink = None
+    capture: AudioCapture | None = None
 
 
 S = State()
@@ -100,8 +111,11 @@ async def lifespan(_app: FastAPI):
     S.tts = voice_pb2_grpc.TtsStub(_channel(TTS_TARGET))
     S.http = httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=1.0))
     S.store = SessionStore(REDIS_URL or None)
+    S.sink = sink_from_url(TURN_SINK)
+    S.capture = AudioCapture.from_env()
     log_event(log, "gateway.started", asr=ASR_TARGET, tts=TTS_TARGET, nlu=NLU_URL,
-              lb_policy=GRPC_LB_POLICY, session_store=S.store.backend, max_sessions=MAX_SESSIONS)
+              lb_policy=GRPC_LB_POLICY, session_store=S.store.backend, max_sessions=MAX_SESSIONS,
+              turn_sink=TURN_SINK.split("://")[0] or "off", capture=bool(S.capture), region=REGION)
     yield
     await S.http.aclose()
 
@@ -115,9 +129,19 @@ def ms(a: float | None, b: float | None) -> int | None:
 
 
 class Turn:
-    def __init__(self, session: "Session", turn_id: str):
+    def __init__(self, session: "Session", turn_id: str, context: dict | None = None):
         self.session = session
         self.turn_id = turn_id
+        self.context = context or {}
+        self.ts_start = time.time()
+        self.uplink_bytes = 0
+        self.pcm_bytes = 0
+        self.decoder = None
+        if session.codec == "opus":
+            from .codec import OpusDecoder
+            self.decoder = OpusDecoder()
+        # Only consented sessions ever buffer audio, and never more than 30 s.
+        self.keep: bytearray | None = bytearray() if session.consent_audio and S.capture else None
         self.audio_q: asyncio.Queue = asyncio.Queue()
         self.t_start = time.perf_counter()
         self.t_eos: float | None = None
@@ -133,9 +157,16 @@ class Turn:
     async def safe_send(self, obj: dict) -> None:
         await self.session.safe_send({**obj, "turn_id": self.turn_id})
 
-    def audio(self, pcm: bytes) -> None:
-        if self.t_eos is None:
-            self.audio_q.put_nowait(pcm)
+    def audio(self, data: bytes) -> None:
+        if self.t_eos is not None:
+            return
+        self.uplink_bytes += len(data)
+        UPLINK.labels(self.session.codec).inc(len(data))
+        pcm = self.decoder.decode(data) if self.decoder else data
+        self.pcm_bytes += len(pcm)
+        if self.keep is not None and len(self.keep) + len(pcm) <= MAX_CAPTURE_BYTES:
+            self.keep.extend(pcm)
+        self.audio_q.put_nowait(pcm)
 
     def end_of_speech(self) -> None:
         if self.t_eos is None:
@@ -154,6 +185,7 @@ class Turn:
         sess = self.session
         TURNS_ACTIVE.inc()
         status, route, text, intent, endpoint_by = "ok", "", "", "", "car"
+        versions = {"asr_version": "", "nlu_version": "", "tts_version": ""}
         t_final = t_nlu = t_action = t_first_audio = t_tts_req = None
         with tracer().start_as_current_span("turn") as span:
             span.set_attribute("session.id", sess.session_id)
@@ -162,7 +194,9 @@ class Turn:
             try:
                 async with asyncio.timeout(TURN_TIMEOUT_S):
                     # 1) Streaming ASR: partials while the driver is still talking.
-                    call = S.asr.Recognize(self._audio_iter(), metadata=md)
+                    asr_md = md + ([("x-hotwords", sess.hotwords)] if sess.hotwords else [])
+                    call = S.asr.Recognize(self._audio_iter(), metadata=asr_md)
+                    versions["asr_version"] = dict(await call.initial_metadata() or ()).get("x-model-version", "")
                     async for ev in call:
                         if ev.kind == voice_pb2.AsrEvent.PARTIAL:
                             await self.send({"type": "partial", "text": ev.text})
@@ -186,6 +220,7 @@ class Turn:
                     nlu = r.json()
                     t_nlu = time.perf_counter()
                     route, intent = nlu["route"], nlu["intent"]
+                    versions["nlu_version"] = nlu.get("nlu_version", "")
                     if nlu.get("action"):
                         # The vehicle command goes out before any audio.
                         await self.send({"type": "action", "action": nlu["action"]})
@@ -197,8 +232,9 @@ class Turn:
                     # 3) Streaming TTS, forwarded chunk by chunk.
                     t_tts_req = time.perf_counter()
                     try:
-                        async for ch in S.tts.Synthesize(
-                                voice_pb2.TtsRequest(text=nlu["reply"], speed=1.0), metadata=md):
+                        tts_call = S.tts.Synthesize(voice_pb2.TtsRequest(text=nlu["reply"], speed=1.0), metadata=md)
+                        versions["tts_version"] = dict(await tts_call.initial_metadata() or ()).get("x-model-version", "")
+                        async for ch in tts_call:
                             if ch.last:
                                 break
                             if t_first_audio is None:
@@ -253,10 +289,43 @@ class Turn:
                 log_event(log, "turn.completed", session_id=sess.session_id, turn_id=self.turn_id,
                           device_id=sess.device_id, status=status, route=route, intent=intent,
                           endpoint_by=endpoint_by, text_chars=len(text), **timings)
+                record = self.record(status, route, intent, endpoint_by, text, timings, versions)
+                # Never let analytics slow the car: emit in the background.
+                asyncio.get_running_loop().create_task(self.publish(record, text))
                 if status != "cancelled":
                     await self.safe_send({"type": "turn_done", "status": status, "timings": timings})
                     if S.draining:
                         await sess.goaway()
+
+
+    def record(self, status, route, intent, endpoint_by, text, timings, versions) -> dict:
+        """Tier-1 turn record: metadata only, no audio, no transcript (workbook 7c)."""
+        sess, c = self.session, self.context
+        return {
+            "schema_version": SCHEMA_VERSION, "region": REGION,
+            "ts_start": round(self.ts_start, 3), "ts_end": round(time.time(), 3),
+            "session_id": sess.session_id, "turn_id": self.turn_id, "vehicle": sess.vehicle,
+            "car_sw": sess.car_sw, "frontend": sess.frontend, "locale": sess.locale, "codec": sess.codec,
+            "speed_band": str(c.get("speed_band", "")), "noise_db": c.get("noise_db"),
+            "network": str(c.get("network", "")),
+            "gateway_version": GATEWAY_VERSION, **versions,
+            "status": status, "route": route, "intent": intent, "endpoint_by": endpoint_by,
+            "words": len(text.split()), "biasing_phrases": sess.hotwords.count("/") + 1 if sess.hotwords else 0,
+            "uplink_bytes": self.uplink_bytes, "audio_ms": round(self.pcm_bytes / 2 / SAMPLE_RATE * 1000),
+            "consent_audio": sess.consent_audio, **timings,
+        }
+
+    async def publish(self, record: dict, text: str) -> None:
+        try:
+            if self.keep is not None and S.capture.wanted(True, record["status"], record["route"]):
+                await S.capture.save(record, bytes(self.keep), text)
+                record["captured"] = True
+                CAPTURED.inc()
+            else:
+                record["captured"] = False
+            await S.sink.emit(record)
+        except Exception as exc:
+            log_event(log, "turn_record.failed", error=type(exc).__name__)
 
 
 class Session:
@@ -264,6 +333,12 @@ class Session:
         self.ws = ws
         self.session_id = uuid.uuid4().hex[:12]
         self.device_id = "anonymous"
+        self.vehicle = vehicle_hash(self.device_id)
+        self.car_sw = self.frontend = ""
+        self.locale = "en-US"
+        self.codec = "pcm16"
+        self.consent_audio = False
+        self.hotwords = ""
         self.turn: Turn | None = None
         self._send_lock = asyncio.Lock()
         self.closed = False
@@ -317,10 +392,24 @@ class Session:
                 if kind == "hello":
                     self.session_id = data.get("session_id") or self.session_id
                     self.device_id = data.get("device_id", self.device_id)
-                    await self.send_json({"type": "ready", "session_id": self.session_id})
+                    self.vehicle = vehicle_hash(self.device_id)
+                    self.car_sw = str(data.get("car_sw", ""))[:40]
+                    self.frontend = str(data.get("frontend", ""))[:40]
+                    self.locale = str(data.get("locale", "en-US"))[:10]
+                    self.codec = "opus" if data.get("codec") == "opus" else "pcm16"
+                    self.consent_audio = bool((data.get("consent") or {}).get("audio"))
+                    # Biasing phrases: from the car (contacts stay on the phone; only names
+                    # come, and are never stored) plus learned per-vehicle features.
+                    feats = await S.store.features(self.vehicle)
+                    phrases = [str(p) for p in (data.get("biasing") or [])][:50]
+                    phrases += [p for p in feats.get("biasing", "").split("/") if p]
+                    self.hotwords = "/".join(dict.fromkeys(phrases))[:4000]
+                    await self.send_json({"type": "ready", "session_id": self.session_id,
+                                          "codec": self.codec})
                 elif kind == "start_turn":
                     self._cancel_turn()
-                    self.turn = Turn(self, data.get("turn_id") or uuid.uuid4().hex[:8])
+                    ctx = data.get("context") if isinstance(data.get("context"), dict) else {}
+                    self.turn = Turn(self, str(data.get("turn_id") or uuid.uuid4().hex[:8])[:40], ctx)
                     self.turn.task = asyncio.create_task(self.turn.run())
                 elif kind == "end_of_speech" and self.turn:
                     self.turn.end_of_speech()

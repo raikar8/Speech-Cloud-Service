@@ -36,6 +36,7 @@ log = setup("tts")
 
 MODELS_DIR = os.getenv("MODELS_DIR", "models")
 VOICE_DIR = os.getenv("TTS_MODEL_DIR", f"{MODELS_DIR}/vits-piper-en_US-amy-low")
+TTS_VERSION = os.getenv("TTS_MODEL_VERSION") or os.path.basename(VOICE_DIR.rstrip("/"))
 PORT = int(os.getenv("TTS_PORT", "50052"))
 METRICS_PORT = int(os.getenv("METRICS_PORT", "9102"))
 WORKERS = int(os.getenv("TTS_WORKERS", "2"))
@@ -114,6 +115,7 @@ class TtsService(voice_pb2_grpc.TtsServicer):
 
     async def Synthesize(self, request, context):
         ctx = extract_context(context.invocation_metadata() or ())
+        await context.send_initial_metadata((("x-model-version", TTS_VERSION),))
         t0 = time.perf_counter()
         speed = request.speed or 1.0
         chunk_bytes = int(self.sample_rate * CHUNK_MS / 1000) * 2

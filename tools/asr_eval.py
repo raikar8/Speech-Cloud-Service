@@ -7,6 +7,12 @@ one ASR setting at a time and see exactly what it does to accuracy and latency.
     python tools/asr_eval.py --target 127.0.0.1:50051 --realtime
     python tools/asr_eval.py --runs 3                      # repeat to see the noise
     python tools/asr_eval.py --realtime --json /tmp/asr.json   # input for the CI quality gate
+    python tools/asr_eval.py --codec opus --bitrate 16000     # WER after Opus compression (2b)
+    python tools/asr_eval.py --hotwords "JAZZ/DRIVER WINDOW"  # contextual biasing (2b; ASR_HOTWORDS=1)
+
+Entity error rate: share of the entity phrases in clients/audio/expected.json
+("JAZZ", "AIRPORT", "MOTHER", ...) missing from the hypothesis. Overall WER
+hides these, and they are what makes a command fail.
 
 Reference transcripts: clients/audio/transcripts.json (name -> sentence).
 WER = (substitutions + deletions + insertions) / reference words.
@@ -50,7 +56,12 @@ def word_errors(ref: list[str], hyp: list[str]) -> int:
     return prev[-1]
 
 
-async def recognize(stub, pcm: bytes, realtime: bool) -> tuple[str, float, int]:
+def entity_misses(entities: list[str], hyp: str) -> int:
+    h = " " + " ".join(normalize(hyp)) + " "
+    return sum(1 for e in entities if f" {' '.join(normalize(e))} " not in h)
+
+
+async def recognize(stub, pcm: bytes, realtime: bool, hotwords: str = "") -> tuple[str, float, int]:
     t_eos = 0.0
     partials = 0
 
@@ -66,12 +77,75 @@ async def recognize(stub, pcm: bytes, realtime: bool) -> tuple[str, float, int]:
         t_eos = time.perf_counter()
         yield voice_pb2.AudioChunk(end_of_speech=True)
 
-    async for ev in stub.Recognize(chunks()):
+    md = [("x-hotwords", hotwords)] if hotwords else None
+    async for ev in stub.Recognize(chunks(), metadata=md):
         if ev.kind == voice_pb2.AsrEvent.PARTIAL:
             partials += 1
         else:
             return ev.text, (time.perf_counter() - t_eos) * 1000, partials
     return "", float("nan"), partials
+
+
+def load_items(audio_dir: str) -> list[dict]:
+    refs = json.load(open(os.path.join(audio_dir, "transcripts.json")))
+    exp_path = os.path.join(audio_dir, "expected.json")
+    exp = json.load(open(exp_path)) if os.path.exists(exp_path) else {}
+    items = []
+    for name, ref_text in refs.items():
+        path = os.path.join(audio_dir, f"{name}.wav")
+        if os.path.exists(path):
+            items.append({"name": name, "path": path, "ref": ref_text,
+                          "entities": exp.get(name, {}).get("entities", [])})
+    return items
+
+
+async def evaluate(target: str, items: list[dict], realtime: bool = False, codec: str = "pcm16",
+                   bitrate: int = 24000, hotwords: str = "", runs: int = 1, quiet: bool = False) -> dict:
+    """Run every item through ASR; return totals plus the model version the server reported."""
+    channel = grpc.aio.insecure_channel(target, options=[("grpc.enable_http_proxy", 0)])
+    try:  # a cold model load can take a while: wait instead of failing
+        await asyncio.wait_for(channel.channel_ready(), timeout=120)
+    except asyncio.TimeoutError:
+        raise SystemExit(f"ASR not reachable at {target} - is vcl.asr_server running?")
+    stub = voice_pb2_grpc.AsrStub(channel)
+    errors = words = ent_miss = ent_total = 0
+    up_bytes = audio_bytes = 0
+    lat: list[float] = []
+    if not quiet:
+        print(f"{'clip':<18} {'WER':>5} {'final ms':>9} {'partials':>8}  hypothesis")
+    for _ in range(runs):
+        for it in items:
+            with wave.open(it["path"]) as w:
+                pcm = w.readframes(w.getnframes())
+            audio_bytes += len(pcm)
+            if codec == "opus":
+                from vcl.codec import roundtrip
+                pcm, sent = roundtrip(pcm, bitrate)
+                up_bytes += sent
+            else:
+                up_bytes += len(pcm)
+            hyp, ms, partials = await recognize(stub, pcm, realtime, hotwords)
+            ref = normalize(it["ref"])
+            e = word_errors(ref, normalize(hyp))
+            errors, words = errors + e, words + len(ref)
+            m = entity_misses(it.get("entities", []), hyp)
+            ent_miss, ent_total = ent_miss + m, ent_total + len(it.get("entities", []))
+            lat.append(ms)
+            if not quiet:
+                print(f"{it['name'][:18]:<18} {e / len(ref):>5.0%} {ms:>9.0f} {partials:>8}  {hyp}"
+                      + ("   <- entity missed" if m else ""))
+    # Which model answered? The server reports it in initial metadata (workbook 7c).
+    call = stub.Recognize(iter([voice_pb2.AudioChunk(end_of_speech=True)]))
+    version = dict(await call.initial_metadata() or ()).get("x-model-version", "")
+    call.cancel()
+    await channel.close()
+    return {"wer": round(errors / words, 4), "errors": errors, "words": words,
+            "entity_error_rate": round(ent_miss / ent_total, 4) if ent_total else None,
+            "entity_misses": ent_miss, "entities": ent_total,
+            "final_ms_median": round(statistics.median(lat), 1), "final_ms_max": round(max(lat), 1),
+            "realtime": realtime, "codec": codec, "bitrate": bitrate if codec == "opus" else None,
+            "uplink_kbit_s": round(up_bytes * 8 / (audio_bytes / 32000) / 1000, 1),
+            "hotwords": hotwords, "asr_version": version, "items": len(items) * runs}
 
 
 async def main() -> int:
@@ -80,39 +154,20 @@ async def main() -> int:
     ap.add_argument("--audio-dir", default=os.path.join(ROOT, "clients", "audio"))
     ap.add_argument("--realtime", action="store_true", help="pace audio like a microphone")
     ap.add_argument("--runs", type=int, default=1)
+    ap.add_argument("--codec", choices=["pcm16", "opus"], default="pcm16")
+    ap.add_argument("--bitrate", type=int, default=24000, help="Opus bitrate, bit/s")
+    ap.add_argument("--hotwords", default="", help="slash-separated biasing phrases")
     ap.add_argument("--json", help="also write a summary here (input for scripts/quality_gate.py)")
     args = ap.parse_args()
-
-    refs = json.load(open(os.path.join(args.audio_dir, "transcripts.json")))
-    channel = grpc.aio.insecure_channel(args.target, options=[("grpc.enable_http_proxy", 0)])
-    try:  # a cold model load can take a while: wait instead of failing
-        await asyncio.wait_for(channel.channel_ready(), timeout=120)
-    except asyncio.TimeoutError:
-        raise SystemExit(f"ASR not reachable at {args.target} - is vcl.asr_server running?")
-    stub = voice_pb2_grpc.AsrStub(channel)
-    errors = words = 0
-    lat: list[float] = []
-    print(f"{'clip':<18} {'WER':>5} {'final ms':>9} {'partials':>8}  hypothesis")
-    for _ in range(args.runs):
-        for name, ref_text in refs.items():
-            path = os.path.join(args.audio_dir, f"{name}.wav")
-            if not os.path.exists(path):
-                continue
-            with wave.open(path) as w:
-                pcm = w.readframes(w.getnframes())
-            hyp, ms, partials = await recognize(stub, pcm, args.realtime)
-            ref = normalize(ref_text)
-            e = word_errors(ref, normalize(hyp))
-            errors, words = errors + e, words + len(ref)
-            lat.append(ms)
-            print(f"{name:<18} {e / len(ref):>5.0%} {ms:>9.0f} {partials:>8}  {hyp}")
-    print(f"\nWER {errors / words:.1%} ({errors}/{words} words) | final latency "
-          f"median {statistics.median(lat):.0f} ms, max {max(lat):.0f} ms")
+    r = await evaluate(args.target, load_items(args.audio_dir), args.realtime, args.codec,
+                       args.bitrate, args.hotwords, args.runs)
+    ent = f" | entity errors {r['entity_misses']}/{r['entities']}" if r["entities"] else ""
+    print(f"\nWER {r['wer']:.1%} ({r['errors']}/{r['words']} words){ent} | final latency "
+          f"median {r['final_ms_median']:.0f} ms, max {r['final_ms_max']:.0f} ms | uplink "
+          f"{r['uplink_kbit_s']} kbit/s ({r['codec']})")
     if args.json:
         with open(args.json, "w") as f:
-            json.dump({"wer": round(errors / words, 4), "errors": errors, "words": words,
-                       "final_ms_median": round(statistics.median(lat), 1),
-                       "final_ms_max": round(max(lat), 1), "realtime": args.realtime}, f, indent=2)
+            json.dump(r, f, indent=2)
     return 0
 
 

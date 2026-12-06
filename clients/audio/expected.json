@@ -1,0 +1,11 @@
+{
+  "_comment": "What a driver expects each clip to do: the vehicle action name, and the words that must be recognized exactly (entities). Used by loadgen --repeat-on-mismatch and tools/asr_eval.py.",
+  "set_temp_22":      {"action": "climate.set_temperature", "entities": ["TWENTY TWO"]},
+  "warmer":           {"action": null,                      "entities": ["WARMER"], "_note": "needs an earlier temperature in the session, so it is not judged"},
+  "navigate_airport": {"action": "nav.set_destination",     "entities": ["AIRPORT"]},
+  "call_mother":      {"action": "phone.call",              "entities": ["MOTHER"]},
+  "play_jazz":        {"action": "media.play",              "entities": ["JAZZ"]},
+  "open_window":      {"action": "body.window",             "entities": ["DRIVER WINDOW"]},
+  "turn_on_ac":       {"action": "climate.toggle",          "entities": ["AIR CONDITIONING"]},
+  "open_question":    {"action": null,                      "entities": ["TALLEST MOUNTAIN"]}
+}

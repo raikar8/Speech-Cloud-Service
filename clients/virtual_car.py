@@ -22,6 +22,17 @@ import wave
 import websockets
 
 FRAME_MS = 20
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def make_encoder(codec: str, bitrate: int = 24000):
+    """codec 'opus': the head unit compresses audio before the cellular uplink (workbook 2b)."""
+    if codec != "opus":
+        return None
+    import sys
+    sys.path.insert(0, ROOT)
+    from vcl.codec import OpusEncoder
+    return OpusEncoder(bitrate)
 
 
 def read_wav(path: str) -> bytes:
@@ -39,11 +50,16 @@ def write_wav(path: str, pcm: bytes, sr: int) -> None:
         w.writeframes(pcm)
 
 
-async def stream_audio(ws, pcm: bytes, realtime: bool) -> None:
+async def stream_audio(ws, pcm: bytes, realtime: bool, encoder=None) -> None:
     step = 16000 * 2 * FRAME_MS // 1000
     t0 = time.perf_counter()
     for i, off in enumerate(range(0, len(pcm), step)):
-        await ws.send(pcm[off:off + step])
+        frame = pcm[off:off + step]
+        if encoder is None:
+            await ws.send(frame)
+        else:
+            for packet in encoder.encode(frame):
+                await ws.send(packet)
         if realtime:  # pace against the wall clock, not by sleeping a fixed amount
             delay = t0 + (i + 1) * FRAME_MS / 1000 - time.perf_counter()
             if delay > 0:
@@ -51,7 +67,8 @@ async def stream_audio(ws, pcm: bytes, realtime: bool) -> None:
 
 
 async def run_turn(ws, wav_path: str, realtime: bool = True, barge_in_ms: int | None = None,
-                   quiet: bool = False, server_endpointing: bool = False) -> dict:
+                   quiet: bool = False, server_endpointing: bool = False,
+                   codec: str = "pcm16", context: dict | None = None) -> dict:
     """One wake-word-to-reply interaction. Returns client-side measurements.
 
     server_endpointing=True: the car never sends end_of_speech; it keeps
@@ -59,13 +76,17 @@ async def run_turn(ws, wav_path: str, realtime: bool = True, barge_in_ms: int | 
     """
     pcm = read_wav(wav_path)
     turn_id = uuid.uuid4().hex[:8]
-    await ws.send(json.dumps({"type": "start_turn", "turn_id": turn_id}))
-    await stream_audio(ws, pcm, realtime)
+    await ws.send(json.dumps({"type": "start_turn", "turn_id": turn_id, "context": context or {}}))
+    encoder = make_encoder(codec)  # one encoder per turn: Opus is stateful
+    await stream_audio(ws, pcm, realtime, encoder)
+    if encoder is not None:
+        for packet in encoder.encode(bytes(640)):  # flush the last partial frame
+            await ws.send(packet)
     t_eos = time.perf_counter()          # the driver stopped talking (end of the clip)
     silence_task = None
     if server_endpointing:
         silence = bytes(16000 * 2 * 3)   # up to 3 s of silence, like a live microphone
-        silence_task = asyncio.create_task(stream_audio(ws, silence, realtime=True))
+        silence_task = asyncio.create_task(stream_audio(ws, silence, realtime=True, encoder=encoder))
     else:
         await ws.send(json.dumps({"type": "end_of_speech"}))
 
@@ -116,6 +137,14 @@ async def run_turn(ws, wav_path: str, realtime: bool = True, barge_in_ms: int | 
             return result
 
 
+def hello_message(device_id: str, session_id: str | None = None, codec: str = "pcm16",
+                  consent: bool = False, biasing: list[str] | None = None,
+                  car_sw: str = "lab-1.0", frontend: str = "aec-lab-1") -> dict:
+    return {"type": "hello", "device_id": device_id, "session_id": session_id, "car_sw": car_sw,
+            "frontend": frontend, "locale": "en-US", "codec": codec,
+            "consent": {"audio": consent}, "biasing": biasing or []}
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("wavs", nargs="+")
@@ -127,6 +156,12 @@ async def main() -> None:
                     help="never send end_of_speech; let the ASR server detect the end of the turn")
     ap.add_argument("--barge-in-ms", type=int, default=None,
                     help="cancel the reply this many ms after its first audio byte")
+    ap.add_argument("--codec", choices=["pcm16", "opus"], default="pcm16",
+                    help="uplink audio format (workbook 2b)")
+    ap.add_argument("--consent", action="store_true",
+                    help="the driver allows audio to be kept for improving the service (workbook 7c)")
+    ap.add_argument("--biasing", default="",
+                    help="phrases to bias ASR towards, slash-separated, e.g. 'JAZZ/ANITA' (workbook 2b)")
     args = ap.parse_args()
     out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
     os.makedirs(out_dir, exist_ok=True)
@@ -135,15 +170,16 @@ async def main() -> None:
         hello = json.loads(await ws.recv())
         if hello["type"] != "ready":
             raise SystemExit(f"gateway refused: {hello}")
-        await ws.send(json.dumps({"type": "hello", "device_id": "virtual-car-1", "car_sw": "lab",
-                                  "session_id": args.session_id}))
+        await ws.send(json.dumps(hello_message("virtual-car-1", args.session_id, args.codec,
+                                               args.consent, [p for p in args.biasing.split("/") if p])))
         session = json.loads(await ws.recv())["session_id"]
         print(f"connected, session {session}")
         for path in args.wavs:
             name = os.path.splitext(os.path.basename(path))[0]
             print(f"\n>> {name}")
             r = await run_turn(ws, path, realtime=not args.fast, barge_in_ms=args.barge_in_ms,
-                               server_endpointing=args.server_endpointing)
+                               server_endpointing=args.server_endpointing, codec=args.codec,
+                               context={"speed_band": "50-80", "noise_db": 62, "network": "lte"})
             print(f"   final   : {r['final']}")
             if r["action"]:
                 print(f"   action  : {r['action']['name']} {r['action']['args']}  "

@@ -60,6 +60,8 @@ def test_turn_events_carry_turn_id():
     sent = []
 
     class FakeSession:
+        codec, consent_audio = "pcm16", False
+
         async def send_json(self, obj):
             sent.append(obj)
 
@@ -73,7 +75,8 @@ def test_turn_events_carry_turn_id():
 
 
 def test_turn_ignores_audio_after_end_of_speech():
-    t = Turn(object(), "t-2")
+    import types
+    t = Turn(types.SimpleNamespace(codec="pcm16", consent_audio=False), "t-2")
     t.audio(b"\x00\x00")
     t.end_of_speech()
     t.audio(b"\x01\x00")          # late frame: dropped

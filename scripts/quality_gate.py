@@ -23,7 +23,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def check_asr(summary: dict, gates: dict) -> list[tuple[str, bool, str]]:
     wer, med = summary["wer"], summary["final_ms_median"]
-    return [
+    extra = []
+    if summary.get("entity_error_rate") is not None and "max_entity_error_rate" in gates:
+        eer = summary["entity_error_rate"]
+        extra.append(("asr.entity_error_rate", eer <= gates["max_entity_error_rate"],
+                      f"{eer:.1%} (limit {gates['max_entity_error_rate']:.1%})"))
+    return extra + [
         ("asr.wer", wer <= gates["max_wer"], f"{wer:.1%} (limit {gates['max_wer']:.1%})"),
         ("asr.final_ms_median", med <= gates["max_final_ms_median"],
          f"{med:.0f} ms (limit {gates['max_final_ms_median']} ms)"),

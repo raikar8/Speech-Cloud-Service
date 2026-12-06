@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import signal
 import threading
 import time
@@ -49,7 +50,19 @@ SAMPLE_RATE = 16000
 # Silence appended after end-of-speech so the model's right context (look-ahead)
 # can flush the last word. Too little = last word cut off; too much = extra
 # decode time before the final. Tune it per model; measure, don't guess.
-TAIL_PADDING = np.zeros(int(float(os.getenv("ASR_TAIL_PADDING_S", "0.6")) * SAMPLE_RATE), dtype=np.float32)
+TAIL_PADDING_S = float(os.getenv("ASR_TAIL_PADDING_S", "0.6"))
+TAIL_PADDING = np.zeros(int(TAIL_PADDING_S * SAMPLE_RATE), dtype=np.float32)
+# Contextual biasing (workbook 2b): per-turn phrase lists (contacts, destinations,
+# media) boost those words in beam search. Needs modified_beam_search, which
+# costs more CPU per stream than greedy search: measure before enabling.
+HOTWORDS = os.getenv("ASR_HOTWORDS", "0") == "1"
+HOTWORDS_SCORE = float(os.getenv("ASR_HOTWORDS_SCORE", "2.0"))
+DECODING = "modified_beam_search" if HOTWORDS else "greedy_search"
+# Reported to the gateway on every stream, so each turn record says which
+# model and settings produced it (workbook 7c).
+MODEL_VERSION = os.getenv("ASR_MODEL_VERSION") or (
+    f"{os.path.basename(MODEL_DIR.rstrip('/'))};pad={TAIL_PADDING_S};"
+    f"ep={os.getenv('ASR_ENDPOINT_SILENCE_S', '0.8')};{DECODING}")
 
 ACTIVE = Gauge("asr_active_streams", "Open Recognize() streams on this pod")
 REJECTED = Counter("asr_rejected_total", "Streams rejected by admission control")
@@ -69,8 +82,34 @@ def _pick(d: str, prefix: str, prefer_int8: bool) -> str:
     return f"{d}/{chosen[0]}"
 
 
+def _bpe_vocab(d: str) -> str:
+    """Hotwords for a BPE model need bpe.vocab; derive it from bpe.model if missing."""
+    path = f"{d}/bpe.vocab"
+    if os.path.exists(path):
+        return path
+    import sentencepiece as spm
+    sp = spm.SentencePieceProcessor(model_file=f"{d}/bpe.model")
+    path = "/tmp/asr-bpe.vocab"
+    with open(path, "w") as f:
+        for i in range(sp.get_piece_size()):
+            f.write(f"{sp.id_to_piece(i)}\t{sp.get_score(i)}\n")
+    return path
+
+
+HOTWORD_RE = re.compile(r"^[A-Z' ]{1,40}$")
+
+
+def parse_hotwords(raw: str) -> str | None:
+    """Untrusted input from the car (via the gateway): keep it small and clean."""
+    phrases = [p.strip().upper() for p in raw.split("/") if p.strip()]
+    phrases = [p for p in phrases if HOTWORD_RE.match(p)][:100]
+    return "/".join(phrases) or None
+
+
 def build_recognizer() -> sherpa_onnx.OnlineRecognizer:
     d = MODEL_DIR
+    extra = {"modeling_unit": "bpe", "bpe_vocab": _bpe_vocab(d),
+             "hotwords_score": HOTWORDS_SCORE} if HOTWORDS else {}
     # int8 encoder/joiner: ~4x smaller and faster on CPU; small fp32 decoder.
     return sherpa_onnx.OnlineRecognizer.from_transducer(
         tokens=f"{d}/tokens.txt",
@@ -80,19 +119,20 @@ def build_recognizer() -> sherpa_onnx.OnlineRecognizer:
         num_threads=NUM_THREADS,
         sample_rate=SAMPLE_RATE,
         feature_dim=80,
-        decoding_method="greedy_search",
+        decoding_method=DECODING,
         enable_endpoint_detection=True,
         rule1_min_trailing_silence=2.4,
         rule2_min_trailing_silence=ENDPOINT_SILENCE_S,
         rule3_min_utterance_length=20.0,
+        **extra,
     )
 
 
 class Slot:
     """One utterance being recognized. Only the batcher thread touches `stream`."""
 
-    def __init__(self, recognizer, loop: asyncio.AbstractEventLoop):
-        self.stream = recognizer.create_stream()
+    def __init__(self, recognizer, loop: asyncio.AbstractEventLoop, hotwords: str | None = None):
+        self.stream = recognizer.create_stream(hotwords=hotwords) if hotwords else recognizer.create_stream()
         self.loop = loop
         self.events: asyncio.Queue = asyncio.Queue()
         self._pending: list[np.ndarray] = []
@@ -193,10 +233,13 @@ class AsrService(voice_pb2_grpc.AsrServicer):
         if self.active >= MAX_STREAMS:
             REJECTED.inc()
             await context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "asr pod at capacity")
-        ctx = extract_context(context.invocation_metadata() or ())
+        md = context.invocation_metadata() or ()
+        ctx = extract_context(md)
+        hot = parse_hotwords(dict(md).get("x-hotwords", "")) if HOTWORDS else None
+        await context.send_initial_metadata((("x-model-version", MODEL_VERSION),))
         self.active += 1
         ACTIVE.inc()
-        slot = Slot(self.rec, asyncio.get_running_loop())
+        slot = Slot(self.rec, asyncio.get_running_loop(), hot)
         self.batcher.add(slot)
         t_start = time.perf_counter()
 
@@ -244,7 +287,7 @@ async def serve() -> None:
     t0 = time.perf_counter()
     recognizer = build_recognizer()
     warm_up(recognizer)
-    log_event(log, "asr.model_loaded", model_dir=MODEL_DIR,
+    log_event(log, "asr.model_loaded", model_dir=MODEL_DIR, version=MODEL_VERSION,
               load_ms=round((time.perf_counter() - t0) * 1000), max_streams=MAX_STREAMS)
     start_http_server(METRICS_PORT)
     server = grpc.aio.server(options=[

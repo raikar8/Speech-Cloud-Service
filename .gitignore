@@ -9,3 +9,8 @@ sizing/profile_*.json
 .venv/
 dump.rdb
 notes/
+data/
+lake/
+datasets/
+mlruns/
+mining/

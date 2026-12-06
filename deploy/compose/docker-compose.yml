@@ -7,6 +7,9 @@
 # Scale ASR and watch gRPC load balancing:  ... up --scale asr=3
 # Optional local LLM:  OLLAMA_URL=http://ollama:11434 docker compose ... --profile llm up
 #   then: docker compose ... exec ollama ollama pull qwen2.5:0.5b
+# Data pipeline (workbook 7c): mkdir -m 777 -p data   (the gateway writes as uid 10001)
+#   TURN_SINK=kafka://redpanda:9092/turns docker compose ... --profile mlops up -d
+#   Turn records go to Redpanda (Kafka API; Event Hubs on Azure), consented audio to ./data/captures.
 
 x-app: &app
   build:
@@ -35,7 +38,14 @@ services:
       NLU_URL: http://nlu:8081
       REDIS_URL: redis://redis:6379/0
       GATEWAY_MAX_SESSIONS: "200"
-    ports: ["8080:8080"]
+      # Workbook 7c: tier-1 turn records for every turn, consented audio (tier 2) sampled.
+      TURN_SINK: ${TURN_SINK:-file:///data/turns.jsonl}
+      CAPTURE_DIR: /data/captures
+      CAPTURE_SAMPLE_RATE: ${CAPTURE_SAMPLE_RATE:-0.05}
+      REGION: ${REGION:-lab-eu}
+    volumes:
+      - ../../models:/models:ro
+      - ../../data:/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/ready', timeout=2)"]
       interval: 5s
@@ -57,6 +67,7 @@ services:
       ASR_MAX_STREAMS: "16"     # from sizing/profile_models.py on this machine
       ASR_NUM_THREADS: "1"
       ASR_TAIL_PADDING_S: ${ASR_TAIL_PADDING_S:-0.6}   # workbook 2.4 and 7b.4
+      ASR_HOTWORDS: ${ASR_HOTWORDS:-0}                  # contextual biasing, workbook 2b
     healthcheck:   # the port opens only after model load + warm-up
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 50051), 2)"]
       interval: 3s
@@ -99,6 +110,7 @@ services:
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports: ["127.0.0.1:6379:6379"]   # mlops/features.py materializes online features here (7c)
 
   prometheus:
     image: prom/prometheus:latest
@@ -120,6 +132,18 @@ services:
   jaeger:
     image: jaegertracing/jaeger:2.23.0   # pinned: v2 accepts OTLP gRPC on 4317; query API is /api/v3
     ports: ["16686:16686"]
+
+  redpanda:   # Kafka-compatible broker for turn records (workbook 7c); Event Hubs on Azure
+    image: docker.redpanda.com/redpandadata/redpanda:latest
+    profiles: ["mlops"]
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+    ports: ["127.0.0.1:19092:19092"]
 
   ollama:
     image: ollama/ollama:latest

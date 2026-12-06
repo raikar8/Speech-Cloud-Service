@@ -32,6 +32,8 @@ OLLAMA_URL = os.getenv("OLLAMA_URL", "").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:0.5b")
 LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "6"))
 
+# Version of the rules + LLM prompt; recorded in every turn record (workbook 7c).
+NLU_VERSION = os.getenv("NLU_VERSION", "rules-1;" + (os.getenv("OLLAMA_MODEL", "qwen2.5:0.5b") if os.getenv("OLLAMA_URL") else "no-llm"))
 REQS = Counter("nlu_requests_total", "NLU requests by route", ["route"])
 LAT = Histogram("nlu_latency_seconds", "NLU latency by route", ["route"], buckets=LATENCY_BUCKETS)
 
@@ -152,7 +154,7 @@ async def nlu(req: NluRequest, request: Request) -> dict:
         span.set_attribute("nlu.intent", result["intent"])
     REQS.labels(route).inc()
     LAT.labels(route).observe(time.perf_counter() - t0)
-    return {**result, "route": route}
+    return {**result, "route": route, "nlu_version": NLU_VERSION}
 
 
 @app.get("/healthz")

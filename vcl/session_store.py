@@ -55,3 +55,16 @@ class SessionStore:
                 await p.execute()
         except Exception as exc:
             log_event(log, "session_store.degraded", op="update", error=type(exc).__name__)
+
+    async def features(self, vehicle: str) -> dict:
+        """Online features for one vehicle (workbook 7c), written by mlops/features.py.
+
+        Same degrade rule as context: missing or slow features never fail a turn.
+        """
+        if not self._redis:
+            return {}
+        try:
+            return await self._redis.hgetall(f"features:{vehicle}")
+        except Exception as exc:
+            log_event(log, "session_store.degraded", op="features", error=type(exc).__name__)
+            return {}
