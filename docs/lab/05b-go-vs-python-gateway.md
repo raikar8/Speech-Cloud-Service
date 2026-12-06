@@ -105,6 +105,21 @@ Where does Python's latency start to climb?
 | CPU per turn (200 cars) | 14.8 ms | 4.7 ms |
 | **max turns/s on one core** (fast mode) | **88** | **473** |
 
+**A second CI run, same code, an hour later:**
+
+| | Python | Go |
+|---|---|---|
+| KB per idle connection | 73.8 | 26.1 |
+| 200 cars: p50 / p95 / p99 | 948 / 1237 / 1500 ms | 1 / 2 / 8 ms |
+| CPU per turn (200 cars) | 21.6 ms | 7.1 ms |
+| max turns/s on one core | 49.5 | 296.9 |
+
+Absolute numbers moved a lot (a slower shared runner: Python's ceiling fell from
+88 to 50 turns/s, Go's from 473 to 297), but the **ratios** held: about 2.8x
+less memory per connection, 3x less CPU per turn, 6x the turns per core.
+Shared CI machines are noisy: compare ratios measured in the same run, repeat
+runs, and benchmark on the VM type you'll actually deploy before you size a fleet.
+
 ---
 
 ## 5b.4 Read the results like an architect

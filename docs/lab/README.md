@@ -1,6 +1,6 @@
 # Speech Cloud Service: interview lab workbook
 
-Fourteen modules that take you from "I know the boxes" to "I built it, broke it,
+Seventeen modules that take you from "I know the boxes" to "I built it, broke it,
 measured it and can defend every decision". Every exercise runs on a laptop
 for free; module 9 moves the same system to Azure.
 
@@ -31,39 +31,46 @@ Those sentences become your interview stories.
 | 0 | [Setup](00-setup.md) | how the lab is wired; prove it works with `make test` | 1-2 h |
 | 1 | [One streaming turn](01-streaming-turn.md) | the protocol, the latency budget, where every millisecond goes | 2 h |
 | 2 | [Streaming ASR internals](02-streaming-asr.md) | partials, endpointing, tail padding, accuracy vs latency, batching | 3 h |
+| 2b | [Codec, entities and contextual biasing](02b-codec-entities-biasing.md) | Opus uplink (11-15x less data), codec damage in noise, entity error rate, per-driver hotword biasing | 3 h |
 | 3 | [NLU, dialog state, hybrid arbitration](03-nlu-dialog-hybrid.md) | rules vs LLM, context in Redis, embedded vs cloud decisions, LLM guardrails | 3 h |
 | 4 | [Streaming TTS and barge-in](04-tts-bargein.md) | time to first audio, clause streaming, caching, barge-in, turn ids | 2 h |
 | 5 | [Capacity and choosing machines](05-capacity-machines.md) | Little's law, the knee, admission control, profiling, VM selection | 4 h |
+| 5b | [Go vs Python for the gateway, measured](05b-go-vs-python-gateway.md) | a fair benchmark: memory per connection, CPU per turn, tail latency, turns per core, image size | 3 h |
 | 6 | [Observability](06-observability.md) | metrics, traces, logs, SLOs, PII, Datadog vs Azure Monitor | 3 h |
 | 6a | [Docker for speech services](06a-docker.md) | layers and cache, base images, PID 1 and signals, limits, networks, volumes, digests, scanning | 4-5 h |
 | 7a | [Kubernetes basics on your laptop](07a-kubernetes-basics.md) | Pods, Deployments, Services, config, probes, rollouts, resources, scheduling, storage, HPA, Kustomize, Helm, debugging | 8-12 h |
 | 7 | [Kubernetes for streaming voice](07-kubernetes.md) | probes, drain, gRPC balancing, KEDA, PDBs, service links | 4-5 h |
 | 7b | [CI/CD for a speech platform](07b-cicd.md) | build once, digests, WER and latency quality gates, GitOps, canary, OIDC deploys to AKS, supply chain, model releases | 5-6 h |
+| 7c | [Data, features and MLOps](07c-data-features-mlops.md) | turn records vs consented audio, Kafka to Parquet, mining implicit failures, labelling, versioned datasets, MLflow lineage, feature skew, biasing loop, deletion | 5-6 h |
 | 8 | [Resilience drills](08-resilience.md) | cellular networks, tunnels, outages, reconnect storms | 3 h |
 | 9 | [Moving to Azure](09-azure.md) | the Azure equivalent of every piece, cost, build vs buy | 3-6 h |
 | 10 | [Interview capstone](10-interview-capstone.md) | a 45-minute system-design interview, end to end | 3 h |
 
-Suggested pace: two modules a week, in order, for about eight weeks. Modules
+Suggested pace: two modules a week, in order, for about ten weeks. Modules
 0-6a need only Python and Docker; 7a, 7 and 7b need kind; 7b needs a GitHub
 fork of the lab; 9 needs an Azure account. If containers and Kubernetes are
 new to you, do 6a and 7a first, right after module 0.
 
-Modules 6a, 7a and 7b are checked on every push by CI (`docker-basics`,
-`k8s-basics`, `cicd-drills` jobs), so their expected results stay true.
+Modules 2b, 5b, 6a, 7a, 7b and 7c are checked on every push by CI (integration
+tests and the `go-gateway`, `docker-basics`, `k8s-basics`, `cicd-drills` and
+`mlops` jobs), so their expected results stay true.
 
 ## Progress
 
 - [ ] 0 Setup
 - [ ] 1 One streaming turn
 - [ ] 2 Streaming ASR internals
+- [ ] 2b Codec, entities, biasing
 - [ ] 3 NLU, dialog state, hybrid arbitration
 - [ ] 4 Streaming TTS and barge-in
 - [ ] 5 Capacity and choosing machines
+- [ ] 5b Go vs Python gateway
 - [ ] 6 Observability
 - [ ] 6a Docker
 - [ ] 7a Kubernetes basics
 - [ ] 7 Kubernetes for streaming voice
 - [ ] 7b CI/CD
+- [ ] 7c Data, features and MLOps
 - [ ] 8 Resilience drills
 - [ ] 9 Azure
 - [ ] 10 Capstone
@@ -81,6 +88,9 @@ good "what would you add?" answer in an interview, and a candidate future module
 - **Advanced release engineering:** service mesh or Gateway API weighted
   routing, Argo Rollouts analysis, shadow traffic for models (7b explains
   them; the lab drills only the replica-ratio canary).
+- **Training:** 7c builds the data loop up to evaluation and features; fine-tuning
+  an ASR model on the curated data (and an offline teacher model for pre-labels)
+  needs GPU time and is not part of the free lab.
 - **Cost engineering:** spot node pools for batch work, reserved capacity,
   cost per 1,000 turns per region.
 

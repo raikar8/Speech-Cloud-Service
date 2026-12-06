@@ -310,8 +310,22 @@ cat datasets/deletion_log.jsonl
 
 **Expected (CI run):**
 ```
-__FORGET__
+{"vehicle": "a16df96ae87270e1",
+ "dataset_versions": [{"dataset": "incar-eval", "version": "v1",
+                       "old_digest": "sha256:3e46ce08...", "removed": 9}],
+ "files_deleted": 10, ...}
+captured audio files: 29 before, 19 after
+incar-eval v1: digest ok, 17 items, 0 missing blobs
 ```
+
+(From a later CI run than the tables above, so the counts differ.)
+
+**The first CI run of this step failed, usefully:** `PermissionError` on
+deleting a capture. The gateway container wrote files as its own user, and the
+person running the deletion couldn't remove them. Deletion has to work across
+every store *and* every owner; that's why the Compose file now runs the
+gateway as `LAB_UID`, and why in production one service account owns the
+capture store and runs the deletion workflow.
 
 Every dataset version is rewritten without that vehicle (with a redaction
 note and a new digest), audio blobs nobody references any more are deleted,
