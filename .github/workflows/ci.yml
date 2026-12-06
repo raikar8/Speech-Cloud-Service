@@ -133,7 +133,7 @@ jobs:
           key: models-${{ hashFiles('scripts/download_models.sh') }}
       - run: ./scripts/download_models.sh
       - run: mkdir -m 777 -p data   # turn records and consented captures (workbook 7c)
-      - run: docker compose -f deploy/compose/docker-compose.yml up -d --build
+      - run: docker compose -f deploy/compose/docker-compose.yml up -d --build --wait
       - run: pip install websockets
       - run: python scripts/smoke_test.py --url ws://localhost:8080/v1/voice
       - name: every service reports healthy (workbook 6a)

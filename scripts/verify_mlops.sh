@@ -23,6 +23,9 @@ run docker compose -f $F ps --format '{{.Service}} {{.Status}}'
 
 step "7c.2 Traffic: one hour of a small fleet, compressed (good ASR, then a bad ASR config)"
 $LOAD --csv /tmp/load-good.csv | tail -3
+if [ "$(python3 -c "import csv; print(sum(int(r['turns']) for r in csv.DictReader(open('/tmp/load-good.csv'))))")" -eq 0 ]; then
+  echo "no turns completed - stopping"; docker compose -f $F logs --tail=60 gateway; exit 1
+fi
 TURN_SINK=kafka://redpanda:9092/turns CAPTURE_SAMPLE_RATE=0.3 ASR_HOTWORDS=1 ASR_TAIL_PADDING_S=0 \
   docker compose -f $F --profile mlops up -d --wait asr
 $LOAD --csv /tmp/load-bad.csv | tail -3

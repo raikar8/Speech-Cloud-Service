@@ -66,6 +66,8 @@ class Stats:
         self.status: dict[str, int] = {}
         self.reconnects = 0
         self.repeats = 0
+        self.errors: dict[str, int] = {}
+        self.last_error = ""
 
     def add(self, r: dict) -> None:
         self.status[r["status"]] = self.status.get(r["status"], 0) + 1
@@ -132,7 +134,12 @@ async def car(car_id: int, url: str, wavs: list[str], stop_at: float, think: tup
                     except websockets.ConnectionClosedOK:
                         stats_ref[0].reconnects += 1
                         break
-        except Exception:
+        except Exception as exc:
+            # Count why cars could not talk; a silent failure would read as "no load".
+            if str(exc) != "busy":  # busy is already counted from the gateway's reply
+                key = f"client_error_{type(exc).__name__}"
+                stats_ref[0].errors[key] = stats_ref[0].errors.get(key, 0) + 1
+                stats_ref[0].last_error = repr(exc)[:300]
             # Jittered exponential backoff: never let a fleet reconnect in lockstep.
             await asyncio.sleep(random.uniform(0, backoff))
             backoff = min(backoff * 2, 8)
@@ -186,7 +193,8 @@ async def main() -> None:
                "status": json.dumps(st.status)}
         rows.append(row)
         print(f"{n:>5} {turns:>6} {row['turns_per_s']:>8} {str(row['p50_ms']):>6} "
-              f"{str(row['p95_ms']):>6} {str(row['p99_ms']):>6} {str(row['action_p95_ms']):>7} {st.reconnects:>6} {st.repeats:>6}  {st.status}")
+              f"{str(row['p95_ms']):>6} {str(row['p99_ms']):>6} {str(row['action_p95_ms']):>7} {st.reconnects:>6} {st.repeats:>6}  {st.status}"
+              + (f"  client errors {st.errors}, last: {st.last_error}" if st.errors else ""))
     os.makedirs(os.path.dirname(args.csv) or ".", exist_ok=True)
     with open(args.csv, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))

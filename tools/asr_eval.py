@@ -139,6 +139,8 @@ async def evaluate(target: str, items: list[dict], realtime: bool = False, codec
     version = dict(await call.initial_metadata() or ()).get("x-model-version", "")
     call.cancel()
     await channel.close()
+    if not words:
+        raise SystemExit("no items to evaluate")
     return {"wer": round(errors / words, 4), "errors": errors, "words": words,
             "entity_error_rate": round(ent_miss / ent_total, 4) if ent_total else None,
             "entity_misses": ent_miss, "entities": ent_total,
