@@ -6,10 +6,11 @@ CLUSTER = voice-lab
 # shortcuts used in docs/lab
 .PHONY: asr-eval check-obs drill-rollout drill-keda
 .PHONY: help setup models audio proto test test-unit smoke run-local stop-local car load locust profile size \
-        up down kind-up kind-deploy kind-keda kind-down
+        up down kind-up kind-deploy kind-keda kind-down \
+        setup-mlops verify-docker verify-k8s-basics verify-cicd verify-mlops bench-gateways
 
 help:
-	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-12s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
 setup: ## create .venv and install Python deps
 	$(PY) -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt grpcio-tools locust websocket-client scipy pytest
@@ -74,7 +75,8 @@ size: ## turn a profile into a fleet + VM-shape sizing
 
 # ---- Level 1: Docker Compose ----
 up: ## build and start everything incl. Prometheus, Grafana, Jaeger
-	$(COMPOSE) up --build -d
+	mkdir -p data
+	LAB_UID=$$(id -u) LAB_GID=$$(id -g) $(COMPOSE) up --build -d --wait
 down:
 	$(COMPOSE) down
 
@@ -96,3 +98,23 @@ kind-keda: ## install KEDA and the ScaledObjects
 
 kind-down:
 	kind delete cluster --name $(CLUSTER)
+
+# ---- Self-checks for the workbook (the same scripts CI runs) ----
+setup-mlops: ## extra tools for module 7c (DuckDB, Parquet, MLflow, Kafka client)
+	. .venv/bin/activate && pip install -r requirements-mlops.txt
+
+verify-docker: ## module 6a: every Docker exercise, checked
+	./scripts/verify_docker_basics.sh
+
+verify-k8s-basics: ## module 7a: needs the 3-node cluster from docs/lab/k8s-basics/kind-basics.yaml
+	./scripts/verify_k8s_basics.sh
+
+verify-cicd: ## module 7b: Argo CD + canary on a kind cluster; set REPO_URL to your fork
+	./scripts/verify_cicd.sh
+
+verify-mlops: ## module 7c: the whole data loop on Compose (about 6 minutes)
+	./scripts/verify_mlops.sh
+
+bench-gateways: ## module 5b: Python vs Go gateway on stub backends (needs Go 1.24)
+	cd gateway-go && $(MAKE) build
+	$(PY) scripts/bench_gateways.py

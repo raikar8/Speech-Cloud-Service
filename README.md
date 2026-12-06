@@ -7,6 +7,10 @@ system: real-time streaming, concurrency, admission control, graceful
 drain, autoscaling, tracing, logging, load testing and capacity sizing.
 Free to run locally; the same design maps one-to-one onto Azure (AKS).
 
+**New here? Start with [INSTRUCTIONS.md](INSTRUCTIONS.md)**: the first 30
+minutes, the order of the 17 workbook modules, shorter paths for close
+interviews, and how to check yourself.
+
 ```
  car (virtual_car.py / loadgen / Locust)
    │  WebSocket: PCM16 20 ms frames up · partials, action, TTS audio down

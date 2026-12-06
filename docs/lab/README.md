@@ -4,6 +4,9 @@ Seventeen modules that take you from "I know the boxes" to "I built it, broke it
 measured it and can defend every decision". Every exercise runs on a laptop
 for free; module 9 moves the same system to Azure.
 
+Not sure where to begin? [INSTRUCTIONS.md](../../INSTRUCTIONS.md) at the repo
+root has the flow, a 10-week schedule and shorter paths.
+
 ## How each exercise works
 
 Every exercise has the same parts. Do them in order; don't skip the prediction.
