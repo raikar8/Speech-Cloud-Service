@@ -46,6 +46,7 @@ services:
     volumes:
       - ../../models:/models:ro
       - ../../data:/data
+    ports: ["8080:8080"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/ready', timeout=2)"]
       interval: 5s
