@@ -63,9 +63,15 @@ def main() -> None:
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "file:./mlruns"))
     mlflow.set_experiment(EXPERIMENT)
     if a.runs_using:
-        runs = mlflow.search_runs(filter_string=f"params.dataset_digest = '{a.runs_using}'")
-        cols = [c for c in ("run_id", "params.asr_version", "params.dataset_version", "metrics.wer") if c in runs]
-        print(runs[cols].to_string(index=False) if len(runs) else "no runs used this digest")
+        runs = mlflow.search_runs(filter_string=f"params.dataset_digest = '{a.runs_using}'",
+                                  output_format="list")
+        for r in runs:
+            p, m = r.data.params, r.data.metrics
+            print(f"{r.info.run_id[:8]}  {p.get('dataset')} {p.get('dataset_version')}  "
+                  f"asr={p.get('asr_version')}  hotwords={p.get('hotwords')}  "
+                  f"wer={m.get('wer')}  entity_error_rate={m.get('entity_error_rate')}")
+        if not runs:
+            print("no runs used this digest")
         return
     m = load(a.root, a.dataset, a.version)
     items = items_from(m, a.root, entity_catalog(a.audio_dir))

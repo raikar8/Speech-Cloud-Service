@@ -89,7 +89,7 @@ PY
 sleep 3
 run python3 -m mlops.ingest --kafka localhost:19092 --topic turns --lake lake
 check "the newest turn record shows biasing phrases from features" \
-  '[ "$(python3 -c "import duckdb; print(duckdb.sql(\"SELECT biasing_phrases FROM read_parquet(\x27lake/turns/**/*.parquet\x27) ORDER BY ts_start DESC LIMIT 1\").fetchone()[0])")" -gt 0 ]'
+  '[ "$(python3 -c "import duckdb; print(duckdb.connect().execute(\"SELECT biasing_phrases FROM read_parquet(\x27lake/turns/**/*.parquet\x27) ORDER BY ts_start DESC LIMIT 1\").fetchone()[0])")" -gt 0 ]'
 
 step "7c.10 A driver asks for deletion"
 VEH=$(python3 -c "import json; m=json.load(open('datasets/incar-eval/v1/manifest.json')); print(m['items'][0]['vehicle'])")
