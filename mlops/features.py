@@ -28,13 +28,19 @@ FEATURES_VERSION = "f1"
 
 def compute(lake: str, labels: str | None, captures: str | None, catalog: list[str]) -> dict[str, dict]:
     con = duckdb.connect()
+    # top_intent breaks ties by name: mode() picks an arbitrary winner on ties,
+    # which made online and offline values differ (the skew check caught it).
     rows = con.execute(f"""
-        SELECT vehicle, count(*) AS turns_total,
+        WITH t AS (SELECT * FROM read_parquet('{lake}/turns/**/*.parquet', hive_partitioning = true)),
+        ic AS (SELECT vehicle, intent, count(*) AS n FROM t
+               WHERE intent NOT IN ('', 'none') GROUP BY 1, 2),
+        top AS (SELECT vehicle, arg_min(intent, (-n, intent)) AS top_intent FROM ic GROUP BY 1)
+        SELECT t.vehicle, count(*) AS turns_total,
                round(avg((status <> 'ok' OR route = 'fallback')::INT), 3) AS failure_rate,
-               mode(intent) FILTER (WHERE intent NOT IN ('', 'none')) AS top_intent,
+               any_value(top.top_intent) AS top_intent,
                median(noise_db) AS median_noise_db
-        FROM read_parquet('{lake}/turns/**/*.parquet', hive_partitioning = true)
-        GROUP BY vehicle ORDER BY vehicle""").fetchall()
+        FROM t LEFT JOIN top USING (vehicle)
+        GROUP BY t.vehicle ORDER BY t.vehicle""").fetchall()
     feats = {v: {"turns_total": str(n), "failure_rate": str(fr), "top_intent": ti or "",
                  "median_noise_db": str(nd), "biasing": ""} for v, n, fr, ti, nd in rows}
     if labels and captures and os.path.exists(labels):

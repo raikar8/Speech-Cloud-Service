@@ -14,7 +14,8 @@ run()   { echo "\$ $*"; "$@"; }
 check() { if eval "$2"; then echo "CHECK OK   - $1"; else echo "CHECK FAIL - $1"; FAILS=$((FAILS+1)); fi; }
 jq_py() { python3 -c "import json,sys; d=json.load(open('$1')); print($2)"; }
 LOAD="python3 loadtest/loadgen.py --steps 6 --step-seconds 60 --ramp-seconds 3 --think 4,8 --consent-ratio 0.5 --repeat-on-mismatch --frontends aec-2.3,aec-2.4"
-rm -rf data lake datasets mlruns mining && mkdir -m 777 -p data
+rm -rf data lake datasets mlruns mining && mkdir -p data
+export LAB_UID=$(id -u) LAB_GID=$(id -g)   # the gateway writes captures as you, so you can delete them
 
 step "7c.1 Start the stack with the data pipeline"
 TURN_SINK=kafka://redpanda:9092/turns CAPTURE_SAMPLE_RATE=0.3 ASR_HOTWORDS=1 \
@@ -35,6 +36,8 @@ TURN_SINK=kafka://redpanda:9092/turns CAPTURE_SAMPLE_RATE=0.3 ASR_HOTWORDS=1 \
 step "7c.3 Ingest turn records from Kafka into the lake (Parquet)"
 run python3 -m mlops.ingest --kafka localhost:19092 --topic turns --lake lake
 run find lake -name "*.parquet"
+echo "\$ rpk topic consume turns -n 1 -o -1   (the newest turn record on the topic)"
+docker compose -f $F exec -T redpanda rpk topic consume turns -n 1 -o -1 | python3 -c "import json,sys; print(json.dumps(json.loads(json.load(sys.stdin)['value']), indent=1))"
 check "turn records landed in partitioned Parquet" '[ -n "$(find lake/turns -path "*region=lab-eu/date=*" -name "*.parquet")" ]'
 
 step "7c.4 Mine: where does the fleet fail?"
@@ -99,6 +102,8 @@ AFTER=$(find data/captures -name "*.wav" | wc -l)
 echo "captured audio files: $BEFORE before, $AFTER after"
 check "no item of that vehicle remains in any dataset version" \
   'python3 -c "import json,glob,sys; sys.exit(any(i[\"vehicle\"]==\"$VEH\" for p in glob.glob(\"datasets/incar-eval/*/manifest.json\") for i in json.load(open(p))[\"items\"]))"'
+check "that vehicle's raw captures are deleted too" '[ "$AFTER" -lt "$BEFORE" ]'
+check "the deletion is logged" 'grep -q "$VEH" datasets/deletion_log.jsonl'
 check "dataset still verifies after redaction" 'python3 -m mlops.dataset verify --name incar-eval'
 
 echo; echo "### SUMMARY: $FAILS check(s) failed"

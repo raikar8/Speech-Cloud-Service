@@ -7,7 +7,7 @@
 # Scale ASR and watch gRPC load balancing:  ... up --scale asr=3
 # Optional local LLM:  OLLAMA_URL=http://ollama:11434 docker compose ... --profile llm up
 #   then: docker compose ... exec ollama ollama pull qwen2.5:0.5b
-# Data pipeline (workbook 7c): mkdir -m 777 -p data   (the gateway writes as uid 10001)
+# Data pipeline (workbook 7c): mkdir -p data && export LAB_UID=$(id -u) LAB_GID=$(id -g)
 #   TURN_SINK=kafka://redpanda:9092/turns docker compose ... --profile mlops up -d
 #   Turn records go to Redpanda (Kafka API; Event Hubs on Azure), consented audio to ./data/captures.
 
@@ -27,6 +27,10 @@ services:
   gateway:
     <<: *app
     command: ["python", "-m", "vcl.gateway"]
+    # Workbook 7c: run as YOUR user so files the gateway writes to ./data
+    # (captures) can be deleted by you, e.g. for a deletion request.
+    #   export LAB_UID=$(id -u) LAB_GID=$(id -g)
+    user: "${LAB_UID:-10001}:${LAB_GID:-10001}"
     environment:
       <<: *env
       SERVICE_NAME: gateway
