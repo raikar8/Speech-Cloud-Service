@@ -275,7 +275,7 @@ jobs:
           [ -f go.sum ] || go mod tidy
       - name: show generated files (commit them to pin go.sum and skip protoc in CI)
         working-directory: gateway-go
-        run: for f in go.sum voicepb/voice.pb.go voicepb/voice_grpc.pb.go; do echo "=====BEGIN $f"; cat "$f"; echo "=====END $f"; done
+        run: for f in go.mod go.sum voicepb/voice.pb.go voicepb/voice_grpc.pb.go; do echo "=====BEGIN $f"; cat "$f"; echo "=====END $f"; done
       - name: vet and test (race detector on)
         working-directory: gateway-go
         run: go vet ./... && go test -race -count=1 ./...
