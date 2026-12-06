@@ -273,8 +273,9 @@ jobs:
             PATH="$PATH:$(go env GOPATH)/bin" make gen
           fi
           [ -f go.sum ] || go mod tidy
-      - uses: actions/upload-artifact@v4
-        with: {name: gateway-go-generated, path: "gateway-go/voicepb/*.go\ngateway-go/go.sum\ngateway-go/go.mod"}
+      - name: show generated files (commit them to pin go.sum and skip protoc in CI)
+        working-directory: gateway-go
+        run: for f in go.sum voicepb/voice.pb.go voicepb/voice_grpc.pb.go; do echo "=====BEGIN $f"; cat "$f"; echo "=====END $f"; done
       - name: vet and test (race detector on)
         working-directory: gateway-go
         run: go vet ./... && go test -race -count=1 ./...
@@ -288,6 +289,7 @@ jobs:
           docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep -E "speech-(cloud-service|gateway-go)"
       - name: benchmark - Python vs Go gateway on identical stub backends
         run: |
+          set -o pipefail
           pip install -r requirements.txt
           ulimit -n 65536 || true
           python scripts/bench_gateways.py --json /tmp/bench.json | tee -a "$GITHUB_STEP_SUMMARY"

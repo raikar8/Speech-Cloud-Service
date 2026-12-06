@@ -135,7 +135,9 @@ def bench(name: str, cmd: list[str], env: dict, port: int, a) -> dict:
         out["rss_base_mb"] = round(base / 1024, 1)
         out["rss_idle_mb"] = round(rss_kb(pid) / 1024, 1)
         out["kb_per_idle_conn"] = round((rss_kb(pid) - base) / a.idle_conns, 1)
-        loop.run_until_complete(asyncio.gather(*(c.close() for c in conns)))
+        async def close_all():
+            await asyncio.gather(*(c.close() for c in conns))
+        loop.run_until_complete(close_all())
         time.sleep(2)
         out["load"] = []
         for cars in a.cars:
